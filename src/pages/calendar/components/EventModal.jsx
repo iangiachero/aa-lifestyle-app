@@ -6,6 +6,7 @@ import { UI, CATEGORIES } from '../constants';
 import CustomSelect from '../../../components/ui/CustomSelect';
 import ColorPicker from '../../../components/ui/ColorPicker';
 import TimePicker from '../../../components/ui/TimePicker';
+import { withStartTime } from '../../../utils/eventTime';
 import { useModal } from '../../../context/ModalContext';
 
 export default function EventModal({
@@ -192,7 +193,7 @@ export default function EventModal({
                 </label>
                 <TimePicker
                   value={eventData.start_time}
-                  onChange={(val) => onChange({ ...eventData, start_time: val })}
+                  onChange={(val) => onChange(withStartTime(eventData, val, { supportsEndDate: true }))}
                   placeholder="Select start time"
                 />
               </div>

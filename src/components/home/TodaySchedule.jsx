@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import CustomSelect from '../ui/CustomSelect';
 import ColorPicker from '../ui/ColorPicker';
 import TimePicker from '../ui/TimePicker';
+import { withStartTime } from '../../utils/eventTime';
 
 function formatTime(time) {
   if (!time) return null;
@@ -506,7 +507,7 @@ export default function TodaySchedule({ events }) {
                     <label className="text-xs text-[color:var(--app-text-2)] uppercase mb-2 block tracking-wider">Start Time</label>
                     <TimePicker
                       value={eventData.start_time}
-                      onChange={(val) => setEventData({ ...eventData, start_time: val })}
+                      onChange={(val) => setEventData(withStartTime(eventData, val))}
                       placeholder="Start time"
                     />
                   </div>
