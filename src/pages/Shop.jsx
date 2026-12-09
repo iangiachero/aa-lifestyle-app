@@ -7,6 +7,7 @@ import {
   ChevronLeft, Home, Sparkles, Shirt, Laptop, Dumbbell, Gift, CreditCard, Tag, Pencil
 } from 'lucide-react';
 import CustomSelect from '../components/ui/CustomSelect';
+import QuickAddTile from '../components/ui/QuickAddTile';
 
 const SHOP_BLOCKS = [
   { id: 'home',          label: 'Home Essentials',    icon: Home,       image: 'https://yxuiwdhbtphanuzusxks.supabase.co/storage/v1/object/public/shop-icon/ChatGPT%20Image%20Home%20essentials.png' },
@@ -179,29 +180,14 @@ export default function Shop() {
           <h3 className="text-sm uppercase tracking-wider mb-3" style={{ color: ui.muted }}>Quick Add</h3>
           <div className="grid grid-cols-2 gap-2">
             {SHOP_BLOCKS.map((block) => {
-              const BlockIcon = block.icon;
               return (
-                <button key={block.id} onClick={() => handleAddBlock(block)}
-                  className="flex items-center rounded-xl overflow-hidden transition-all active:scale-95"
-                  style={{ backgroundColor: ui.wash, border: `1px solid ${ui.border}`, height: 'clamp(76px, 22vw, 90px)' }}>
-                  <div className="flex-shrink-0 overflow-hidden" style={{ width: 'clamp(76px, 22vw, 90px)', height: 'clamp(76px, 22vw, 90px)' }}>
-                    <img
-                      src={block.image}
-                      alt={block.label}
-                      loading="eager"
-                      decoding="async"
-                      className="w-full h-full object-cover"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                  </div>
-                  <div className="flex-1 flex flex-col items-start justify-between px-2.5 py-2.5 h-full">
-                    <div className="flex items-center gap-1.5">
-                      <BlockIcon className="w-3.5 h-3.5 flex-shrink-0" style={{ color: 'var(--app-gold)' }} strokeWidth={1.5} />
-                      <span className="text-xs text-left leading-tight" style={{ color: ui.text }}>{block.label}</span>
-                    </div>
-                    <Plus className="w-4 h-4 self-end" style={{ color: 'var(--app-gold)' }} strokeWidth={1.5} />
-                  </div>
-                </button>
+                <QuickAddTile
+                  key={block.id}
+                  image={block.image}
+                  label={block.label}
+                  icon={block.icon}
+                  onClick={() => handleAddBlock(block)}
+                />
               );
             })}
           </div>
