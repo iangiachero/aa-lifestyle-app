@@ -11,6 +11,10 @@
 #   APPSTORE_ISSUER_ID    Issuer ID shown above the key list
 #   DOTENV                the app's .env (only public VITE_ values)
 #
+# Runs on the xcode-27 image: from April 2027 Apple only accepts builds made
+# with the iOS 27 SDK (ITMS-90725 warned about this on 1.0.7 (11), built with
+# 26.5).
+#
 # The build number is the run number + 10, because builds up to 10 were
 # uploaded by hand from Xcode before this existed. It only has to go up.
 
@@ -31,10 +35,10 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Pick version and build number
         run: |
@@ -53,7 +57,7 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
