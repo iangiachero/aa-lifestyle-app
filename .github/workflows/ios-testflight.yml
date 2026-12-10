@@ -1,0 +1,109 @@
+# Builds the iOS app on a GitHub macOS runner and uploads it to TestFlight.
+#
+# Start it by pushing a tag:   git tag ios-v1.0.7 && git push origin ios-v1.0.7
+# (or "Run workflow" in the Actions tab, once this file is on main).
+#
+# Signing uses an App Store Connect API key with the Admin role ("Github Ian"),
+# so Xcode creates certificates and profiles itself: no .p12 or Apple ID
+# password is stored anywhere. Secrets used:
+#   APPSTORE_API_KEY_P8   contents of AuthKey_<id>.p8
+#   APPSTORE_KEY_ID       the key's 10-character id
+#   APPSTORE_ISSUER_ID    Issuer ID shown above the key list
+#   DOTENV                the app's .env (only public VITE_ values)
+#
+# The build number is the run number + 10, because builds up to 10 were
+# uploaded by hand from Xcode before this existed. It only has to go up.
+
+name: iOS → TestFlight
+
+on:
+  push:
+    tags: ['ios-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version shown in the App Store, e.g. 1.0.7'
+        required: true
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick version and build number
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#ios-v}"
+          else
+            VERSION="${{ inputs.version }}"
+          fi
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::Version '$VERSION' is not like 1.0.7"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$(( ${{ github.run_number }} + 10 ))" >> "$GITHUB_ENV"
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build the web app
+        env:
+          DOTENV: ${{ secrets.DOTENV }}
+        run: |
+          printf '%s\n' "$DOTENV" > .env
+          npm ci
+          npm run build
+          npx cap sync ios
+
+      - name: Install the App Store Connect API key
+        env:
+          P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          KEY_PATH="$RUNNER_TEMP/keys/AuthKey_${{ secrets.APPSTORE_KEY_ID }}.p8"
+          printf '%s\n' "$P8" > "$KEY_PATH"
+          echo "KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Archive
+        run: |
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "${{ secrets.APPSTORE_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.APPSTORE_ISSUER_ID }}" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      - name: Sign and upload to App Store Connect
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist ios/App/ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "${{ secrets.APPSTORE_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.APPSTORE_ISSUER_ID }}"
+          echo "### Uploaded $VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Apple takes 10–30 minutes to process it before it shows in TestFlight." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys" .env
