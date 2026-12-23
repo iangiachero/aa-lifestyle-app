@@ -2,6 +2,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { optimisticItems } from '../lib/optimisticItems';
 import {
   ShoppingBag, Plus, Check, X, ChevronDown, ChevronRight,
   ChevronLeft, Home, Sparkles, Shirt, Laptop, Dumbbell, Gift, CreditCard, Tag, Pencil
@@ -79,6 +80,8 @@ export default function Shop() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['shopItems'] }),
   });
 
+  const [changes] = useState(() => optimisticItems(queryClient, ['shopItems']));
+
   const updateMutation = useMutation({
     mutationFn: async ({ id, updates }) => {
       const { data, error } = await supabase
@@ -91,15 +94,11 @@ export default function Shop() {
       return data;
     },
     // Shown at once: waiting for the server made ticking an item feel late.
-    onMutate: async ({ id, updates }) => {
-      await queryClient.cancelQueries({ queryKey: ['shopItems'] });
-      const before = queryClient.getQueryData(['shopItems'])?.find((i) => i.id === id);
-      queryClient.setQueryData(['shopItems'], (items) => items?.map((i) => (i.id === id ? { ...i, ...updates } : i)));
-      return before;
-    },
+    onMutate: ({ id, updates }) => changes.show(id, updates),
+    onSuccess: (item) => changes.done(item.id, item),
     // Not left to the reload below: on a bad connection that fails as well.
-    onError: (_error, { id }, before) => {
-      if (before) queryClient.setQueryData(['shopItems'], (items) => items?.map((i) => (i.id === id ? before : i)));
+    onError: (_error, { id }) => {
+      changes.done(id);
       alert('Could not save the change. Please check your connection and try again.');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['shopItems'] }),

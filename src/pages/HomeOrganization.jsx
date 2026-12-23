@@ -8,6 +8,7 @@ import CreateModal from './homeorganization/components/Create';
 import ViewCategoryModal from './homeorganization/components/ViewCategoryModal';
 import { homeOrgImages, homeOrgImagesById } from '../data/homeOrgImages';
 import { seedHomeOrg } from '../lib/seedHomeOrg';
+import { optimisticItems } from '../lib/optimisticItems';
 import { DEFAULT_CATEGORY_IMAGE } from '../data/homeOrgImages';
 
 const CATEGORY_META = {
@@ -109,8 +110,7 @@ export default function HomeOrganization() {
   });
 
   useEffect(() => {
-    // Only after a real answer: a list that failed to load looked empty, and the
-    // default items the user had deleted came back.
+    // Only after a real answer: a list that failed to load looks empty as well.
     if (seeded.current || !tasksLoaded) return;
     const uniqueSections = new Set(orgTasks.map(t => t.section));
     if (uniqueSections.size < 10 && orgTasks.length < 100) {
@@ -145,6 +145,8 @@ export default function HomeOrganization() {
       : `Could not add "${title}". Please check your connection and try again.`),
   });
 
+  const [taskChanges] = useState(() => optimisticItems(queryClient, ['organizationTasks']));
+
   const updateTaskMutation = useMutation({
     mutationFn: async ({ id, updates }) => {
       const { data, error } = await supabase
@@ -156,16 +158,11 @@ export default function HomeOrganization() {
       if (error) throw error;
       return data;
     },
-    onMutate: async ({ id, updates }) => {
-      await queryClient.cancelQueries({ queryKey: ['organizationTasks'] });
-      const previous = queryClient.getQueryData(['organizationTasks']);
-      queryClient.setQueryData(['organizationTasks'], (old = []) =>
-        old.map(t => t.id === id ? { ...t, ...updates } : t)
-      );
-      return { previous };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) queryClient.setQueryData(['organizationTasks'], ctx.previous);
+    onMutate: ({ id, updates }) => taskChanges.show(id, updates),
+    onSuccess: (task) => taskChanges.done(task.id, task),
+    onError: (_err, { id }) => {
+      taskChanges.done(id);
+      window.alert('Could not save the change. Please check your connection and try again.');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['organizationTasks'] }),
   });
@@ -187,6 +184,7 @@ export default function HomeOrganization() {
     },
     onError: (_err, _vars, ctx) => {
       if (ctx?.previous) queryClient.setQueryData(['organizationTasks'], ctx.previous);
+      window.alert('Could not delete the item. Please check your connection and try again.');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['organizationTasks'] }),
   });
@@ -265,6 +263,7 @@ export default function HomeOrganization() {
     },
     onError: (_e, _v, ctx) => {
       if (ctx?.previous) queryClient.setQueryData(['homeOrgCategories'], ctx.previous);
+      window.alert('Could not save the change. Please check your connection and try again.');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['homeOrgCategories'] }),
   });

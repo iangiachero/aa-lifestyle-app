@@ -167,6 +167,7 @@ export default function CalendarIndex() {
     },
     enabled: !!user?.id,
   });
+  const shown = useRef(false);
 
   const { data: tasks = [] } = useQuery({
     queryKey: ['calendar-tasks', user?.id],
@@ -636,13 +637,16 @@ export default function CalendarIndex() {
 
   const isSaving = createEventMutation.isPending || updateEventMutation.isPending || deleteEventMutation.isPending || addExceptionMutation.isPending;
 
-  if (eventsLoading) {
+  // Only the first time: events asked for again, because they had not arrived,
+  // closed the form that was being filled in.
+  if (eventsLoading && !shown.current) {
     return (
       <div className="min-h-full" style={{ backgroundColor: 'var(--app-bg)' }}>
         <CalendarSkeleton />
       </div>
     );
   }
+  shown.current = true;
 
   return (
     <div

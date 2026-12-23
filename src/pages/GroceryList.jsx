@@ -3,6 +3,7 @@ import Notification from '../components/Notification';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { optimisticItems } from '../lib/optimisticItems';
 import {
   ShoppingCart, Plus, Check, X, ChevronDown, ChevronRight,
   Apple, Drumstick, Milk, Wheat, Carrot, Package, ChevronLeft
@@ -96,8 +97,7 @@ export default function GroceryList() {
     },
   });
 
-  const showTick = (id, is_completed) => queryClient.setQueryData(['groceryItems'],
-    (items) => items?.map((i) => (i.id === id ? { ...i, is_completed } : i)));
+  const [ticks] = useState(() => optimisticItems(queryClient, ['groceryItems']));
 
   const toggleMutation = useMutation({
     mutationFn: async ({ id, is_completed }) => {
@@ -111,13 +111,11 @@ export default function GroceryList() {
       return data;
     },
     // Ticked at once: waiting for the server made each tap feel late in the shop.
-    onMutate: async ({ id, is_completed }) => {
-      await queryClient.cancelQueries({ queryKey: ['groceryItems'] });
-      showTick(id, is_completed);
-    },
+    onMutate: ({ id, is_completed }) => ticks.show(id, { is_completed }),
+    onSuccess: (item) => ticks.done(item.id, item),
     // Not left to the reload below: on a bad connection that fails as well.
-    onError: (_error, { id, is_completed }) => {
-      showTick(id, !is_completed);
+    onError: (_error, { id }) => {
+      ticks.done(id);
       showNotification('Could not save the tick');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['groceryItems'] }),

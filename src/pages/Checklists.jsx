@@ -511,8 +511,7 @@ export default function Checklists() {
   });
 
   useEffect(() => {
-    // Only after a real answer: a list that failed to load looked empty, and the
-    // default checklists the user had deleted came back.
+    // Only after a real answer: a list that failed to load looks empty as well.
     if (checklistSeeded.current || !checklistsLoaded) return;
     if (userChecklists.length < 5) {
       checklistSeeded.current = true;
@@ -587,8 +586,15 @@ export default function Checklists() {
         .upsert({ user_id: user.id, item_key: key, checked }, { onConflict: 'user_id,item_key' });
       if (error) throw error;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['checklistProgress'] }),
-    onError: () => showNotification('Could not save the tick'),
+    // A reload still on its way does not know this tick, and took it off the
+    // screen for a moment when several were given in a row.
+    onMutate: () => queryClient.cancelQueries({ queryKey: ['checklistProgress'] }),
+    onError: (_error, { key }) => {
+      const saved = queryClient.getQueryData(['checklistProgress']);
+      setCheckedItems((prev) => ({ ...prev, [key]: saved?.[key] || false }));
+      showNotification('Could not save the tick');
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['checklistProgress'] }),
   });
 
   const addCustomItemMutation = useMutation({

@@ -10,12 +10,13 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 // their list, and took a dead signal for nobody signed in: the list went empty
 // and stayed so until the app was reopened.
 const askServer = supabase.auth.getUser.bind(supabase.auth);
+// 4xx is an answer (the session is over), except 429, too many requests.
+const noAnswer = (error) => error && !(error.status >= 400 && error.status < 500 && error.status !== 429);
 supabase.auth.getUser = async (jwt) => {
+  // The session first: an expired one is renewed here, and with no signal that
+  // means 25 seconds of attempts, which asking the server would start again.
+  const { data: { session }, error } = await supabase.auth.getSession();
+  if (noAnswer(error)) throw error;
   const answer = await askServer(jwt);
-  const { error } = answer;
-  // 4xx is an answer (the session is over), except 429, too many requests.
-  if (!error || (error.status >= 400 && error.status < 500 && error.status !== 429)) return answer;
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session) throw error;
-  return { data: { user: session.user }, error: null };
+  return session && noAnswer(answer.error) ? { data: { user: session.user }, error: null } : answer;
 };

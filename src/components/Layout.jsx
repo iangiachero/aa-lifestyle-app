@@ -175,6 +175,10 @@ export default function Layout({ children, currentPageName }) {
     if (!vv) return;
     let raf = 0;
     let shownHeight = 0;
+    let shownWidth = window.innerWidth;
+    const revealSoon = () => setTimeout(() => {
+      if (document.body.classList.contains('keyboard-open')) revealFocusedField();
+    }, 320);
     const update = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
@@ -184,6 +188,12 @@ export default function Layout({ children, currentPageName }) {
         document.body.classList.toggle('keyboard-open', open);
         setKeyboardOpen(open);
         if (open && window.scrollY !== 0) window.scrollTo(0, 0);
+        // Turned on its side the phone has a lower keyboard, but less room too.
+        if (window.innerWidth !== shownWidth) {
+          shownWidth = window.innerWidth;
+          shownHeight = 0;
+          revealSoon();
+        }
         // Only when it covers more than before. Dragging the page lowers kb for
         // a moment, and answering to that as well pulled the sheet back to the
         // field each time one scrolled down to reach Save.
@@ -198,10 +208,7 @@ export default function Layout({ children, currentPageName }) {
     // Going from one field to the next leaves the keyboard up and fires no
     // resize, so the move is handled here.
     const onFocusIn = (e) => {
-      if (!e.target?.matches?.(TEXT_FIELD)) return;
-      setTimeout(() => {
-        if (document.body.classList.contains('keyboard-open')) revealFocusedField();
-      }, 320);
+      if (e.target?.matches?.(TEXT_FIELD)) revealSoon();
     };
     document.addEventListener('focusin', onFocusIn);
 
