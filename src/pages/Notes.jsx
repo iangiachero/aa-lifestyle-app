@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -19,6 +19,11 @@ export default function Notes() {
   const [editingNote, setEditingNote] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
+  // Typed but not stored yet, by note id. Emptied only when a save succeeds.
+  const unsaved = useRef({});
+  const saveFailed = useRef(false);
+  const createdNoteId = useRef(null);
+
   useEffect(() => {
     if (showDeleteConfirm) {
       openModal();
@@ -35,13 +40,16 @@ export default function Notes() {
         .select('*')
         .eq('user_id', user.id)
         .order('updated_at', { ascending: false });
-      if (error) return [];
+      // Thrown, the list already on screen stays: an empty one looked like every
+      // note was gone.
+      if (error) throw error;
       return data || [];
     },
     enabled: !!user?.id,
   });
 
   const invalidateNotes = () => queryClient.invalidateQueries({ queryKey: ['notes', user?.id] });
+  const changeList = (change) => queryClient.setQueryData(['notes', user?.id], (old) => old && change(old));
 
   const handleCreateNote = async () => {
     if (!user?.id) return;
@@ -52,58 +60,92 @@ export default function Notes() {
       .insert({ user_id: user.id, title: '', content: '', pinned: false })
       .select()
       .single();
-    if (!error && data) {
-      invalidateNotes();
-      setSelectedNote(data);
-      setEditingNote({ title: data.title, content: data.content || '' });
+    if (error) {
+      alert('Could not create the note. Please check your connection and try again.');
+      return;
     }
+    createdNoteId.current = data.id;
+    invalidateNotes();
+    setSelectedNote(data);
+    setEditingNote({ title: data.title, content: data.content || '' });
   };
 
   const handleSelectNote = (note) => {
     setSelectedNote(note);
-    setEditingNote({ title: note.title, content: note.content || '' });
+    setEditingNote({ title: note.title, content: note.content || '', ...unsaved.current[note.id] });
+  };
+
+  const saveNotes = async () => {
+    clearTimeout(window.noteSaveTimeout);
+    const errors = await Promise.all(Object.entries(unsaved.current).map(async ([id, fields]) => {
+      const { error } = await supabase
+        .from('notes')
+        .update({ ...fields, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('user_id', user.id);
+      // Unless more was typed while this was on its way.
+      if (!error && unsaved.current[id] === fields) delete unsaved.current[id];
+      return error;
+    }));
+    if (!errors.some(Boolean)) {
+      saveFailed.current = false;
+      // Typed in the meantime: its own save, already on the way, reads the list.
+      if (!Object.keys(unsaved.current).length) invalidateNotes();
+      return;
+    }
+    // Reading the list again now would replace what was typed with the old text.
+    clearTimeout(window.noteSaveTimeout);
+    window.noteSaveTimeout = setTimeout(saveNotes, 10000);
+    // Said once, not at every try while the connection is down.
+    if (!saveFailed.current) alert('Your note is not saved yet. Please check your connection and keep the app open: it will try again by itself.');
+    saveFailed.current = true;
   };
 
   const handleAutoSave = (field, value) => {
     if (!selectedNote) return;
-    const updatedData = { ...editingNote, [field]: value };
-    setEditingNote(updatedData);
+    const { id } = selectedNote;
+    setEditingNote({ ...editingNote, [field]: value });
+    // Only the fields typed in here: with the whole note, correcting the title put
+    // an old copy of the text back over one written on another device.
+    unsaved.current[id] = { ...unsaved.current[id], [field]: value };
     // The list reads the cache: without this, leaving right after typing and
     // opening the note again brought back the old text.
-    queryClient.setQueryData(['notes', user?.id], (old) =>
-      old?.map((n) => (n.id === selectedNote.id ? { ...n, ...updatedData } : n)));
+    changeList((list) => list.map((n) => (n.id === id ? { ...n, [field]: value } : n)));
     clearTimeout(window.noteSaveTimeout);
-    window.noteSaveTimeout = setTimeout(async () => {
-      await supabase
-        .from('notes')
-        // Both fields: the two share this timer, so typing in the body right after
-        // the title used to cancel the title's save.
-        .update({ ...updatedData, updated_at: new Date().toISOString() })
-        .eq('id', selectedNote.id)
-        .eq('user_id', user.id);
-      invalidateNotes();
-    }, 500);
+    window.noteSaveTimeout = setTimeout(saveNotes, 500);
   };
 
   const togglePin = async () => {
     if (!selectedNote) return;
     const newPinned = !selectedNote.pinned;
     setSelectedNote({ ...selectedNote, pinned: newPinned });
-    await supabase
+    const { error } = await supabase
       .from('notes')
       .update({ pinned: newPinned })
       .eq('id', selectedNote.id)
       .eq('user_id', user.id);
-    invalidateNotes();
+    if (error) {
+      setSelectedNote((now) => now && { ...now, pinned: !newPinned });
+      alert('Could not change the pin. Please check your connection and try again.');
+      return;
+    }
+    changeList((list) => list.map((n) => (n.id === selectedNote.id ? { ...n, pinned: newPinned } : n)));
+    if (!Object.keys(unsaved.current).length) invalidateNotes();
   };
 
   const handleDeleteNote = async () => {
     if (!selectedNote) return;
-    await supabase
+    const { error } = await supabase
       .from('notes')
       .delete()
       .eq('id', selectedNote.id)
       .eq('user_id', user.id);
+    if (error) {
+      alert('Could not delete the note. Please check your connection and try again.');
+      return;
+    }
+    delete unsaved.current[selectedNote.id];
+    changeList((list) => list.filter((n) => n.id !== selectedNote.id));
     invalidateNotes();
     setSelectedNote(null);
     setEditingNote(null);
@@ -111,16 +153,22 @@ export default function Notes() {
   };
 
   // A note opened with + and left empty is discarded rather than piling up in
-  // the list as "Untitled Note".
+  // the list as "Untitled Note". Only that one: another note that looks empty
+  // here may have been written on another device since the list was read.
   const handleCloseNote = async () => {
     const { id } = selectedNote;
-    const isEmpty = !editingNote.title?.trim() && !editingNote.content?.trim();
+    const discard = id === createdNoteId.current && !editingNote.title?.trim() && !editingNote.content?.trim();
     setSelectedNote(null);
     setEditingNote(null);
-    if (!isEmpty) return;
-    clearTimeout(window.noteSaveTimeout);
-    await supabase.from('notes').delete().eq('id', id).eq('user_id', user.id);
-    invalidateNotes();
+    if (discard) {
+      delete unsaved.current[id];
+      // Off the list at once: tapped again while being deleted, it opened a note
+      // that no longer existed and lost everything written in it.
+      await queryClient.cancelQueries({ queryKey: ['notes', user?.id] });
+      changeList((list) => list.filter((n) => n.id !== id));
+      await supabase.from('notes').delete().eq('id', id).eq('user_id', user.id);
+    }
+    if (discard || Object.keys(unsaved.current).length) saveNotes();
   };
 
   const filteredNotes = notes

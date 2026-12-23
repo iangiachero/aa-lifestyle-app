@@ -91,8 +91,9 @@ export default function Student() {
   const { user } = useAuth();
   const { openModal: registerModal, closeModal: unregisterModal } = useModal();
 
-  // null until we know which semester to open.
-  const [semester, setSemester] = useState(() => localStorage.getItem('student_semester'));
+  // null until we know which semester to open. Per account: two people can share a phone.
+  const semesterKey = `student_semester_${user?.id}`;
+  const [semester, setSemester] = useState(() => localStorage.getItem(semesterKey));
   const [classes, setClasses] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [loadingClasses, setLoadingClasses] = useState(true);
@@ -125,7 +126,7 @@ export default function Student() {
   const [customForm, setCustomForm] = useState(EMPTY_CUSTOM);
 
   const chooseSemester = (value) => {
-    localStorage.setItem('student_semester', value);
+    localStorage.setItem(semesterKey, value);
     setSemester(value);
   };
 
@@ -465,6 +466,8 @@ export default function Student() {
               <button
                 key={block.id}
                 onClick={() => openModal(block.id)}
+                // Saved without a semester, an entry would never show up again.
+                disabled={!semester}
                 className="flex-shrink-0 flex flex-col items-center gap-1.5 w-[4.5rem] pt-3.5 pb-3 px-1 rounded-2xl bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.25)] hover:border-[rgba(201,169,98,0.5)] active:scale-95 transition-all"
               >
                 <div className="w-9 h-9 rounded-xl bg-[rgba(201,169,98,0.1)] border border-[rgba(201,169,98,0.12)] flex items-center justify-center">

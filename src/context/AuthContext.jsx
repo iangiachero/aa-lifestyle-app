@@ -1,5 +1,5 @@
 // src/context/AuthContext.jsx
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { configureRevenueCat, logOutRevenueCat } from '../lib/iap';
 import { registerPush, unregisterPush } from '../lib/push';
@@ -11,6 +11,15 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  // A read still on its way when the account changes must not touch the profile
+  // of the next one: finding nothing with the new session, it cleared it.
+  const signedInId = useRef(null);
+  const applySession = (next) => {
+    signedInId.current = next?.user?.id ?? null;
+    setSession(next);
+    setUser(next?.user ?? null);
+  };
 
   const fetchUserProfile = async (userId, authUser = null) => {
     if (!userId) {
@@ -24,14 +33,21 @@ export function AuthProvider({ children }) {
       .eq('user_id', userId)
       .maybeSingle();
 
+    if (signedInId.current !== userId) return null;
+
     if (!error && data) {
       setUserProfile(data);
       return data;
     }
 
     // A failed read is not a missing profile. Keep the one we have: clearing it
-    // dropped the user to the free plan until the next successful read.
-    if (error) return null;
+    // dropped the user to the free plan until the next successful read. Not one
+    // from before onboarding, though: it sent whoever had just finished back to
+    // the first step.
+    if (error) {
+      setUserProfile((prev) => (prev?.user_id === userId && prev.onboarding_complete ? prev : null));
+      return null;
+    }
 
     if (authUser?.email) {
       const { data: recovered } = await supabase
@@ -62,8 +78,7 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+      applySession(session);
       if (session?.user) {
         fetchUserProfile(session.user.id, session.user).finally(() => setLoading(false));
         configureRevenueCat(session.user.id).catch((err) => console.error('[iap] identify:', err)); // no-op on the web build
@@ -74,8 +89,7 @@ export function AuthProvider({ children }) {
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+      applySession(session);
       if (session?.user) {
         (async () => { await fetchUserProfile(session.user.id, session.user); })();
         configureRevenueCat(session.user.id).catch((err) => console.error('[iap] identify:', err));
@@ -120,8 +134,7 @@ export function AuthProvider({ children }) {
     // but React still held a session, so RequireAuth kept rendering the authed
     // pages and their queries fired unauthenticated — which surfaced as the
     // error boundary instead of the login screen.
-    setSession(null);
-    setUser(null);
+    applySession(null);
     setUserProfile(null);
     await logOutRevenueCat(); // no-op on the web build
     await unregisterPush();   // before signOut — the row delete needs the session
