@@ -587,8 +587,9 @@ export default function Checklists() {
       if (error) throw error;
     },
     // A reload still on its way does not know this tick, and took it off the
-    // screen for a moment when several were given in a row.
-    onMutate: () => queryClient.cancelQueries({ queryKey: ['checklistProgress'] }),
+    // screen for a moment when several were given in a row. The first load goes
+    // on: until it is there the ticks of the other days are missing.
+    onMutate: () => checklistProgress && queryClient.cancelQueries({ queryKey: ['checklistProgress'] }),
     onError: (_error, { key }) => {
       const saved = queryClient.getQueryData(['checklistProgress']);
       setCheckedItems((prev) => ({ ...prev, [key]: saved?.[key] || false }));

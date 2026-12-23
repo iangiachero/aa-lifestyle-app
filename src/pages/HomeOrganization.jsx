@@ -160,9 +160,11 @@ export default function HomeOrganization() {
     },
     onMutate: ({ id, updates }) => taskChanges.show(id, updates),
     onSuccess: (task) => taskChanges.done(task.id, task),
-    onError: (_err, { id }) => {
+    onError: (e, { id, updates }) => {
       taskChanges.done(id);
-      window.alert('Could not save the change. Please check your connection and try again.');
+      window.alert(e?.code === '23505'
+        ? `"${updates.title}" is already in the section.`
+        : 'Could not save the change. Please check your connection and try again.');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['organizationTasks'] }),
   });
