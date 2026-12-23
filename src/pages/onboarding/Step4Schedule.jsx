@@ -25,10 +25,12 @@ const TIMEZONES = [
   { value: 'UTC', label: 'UTC' },
 ];
 
-// The list is short, the phone can be anywhere: add the current zone if missing.
+// The list is short, the phone can be anywhere: the zone in use and the phone's
+// own are always offered, or picking another one by mistake had no way back.
 export function timezoneOptions(current) {
-  if (!current || TIMEZONES.some((tz) => tz.value === current)) return TIMEZONES;
-  return [{ value: current, label: current.replace(/_/g, ' ') }, ...TIMEZONES];
+  const phone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const extra = [...new Set([current, phone])].filter((zone) => zone && !TIMEZONES.some((tz) => tz.value === zone));
+  return [...extra.map((zone) => ({ value: zone, label: zone.replace(/_/g, ' ') })), ...TIMEZONES];
 }
 
 export default function Step4Schedule({ onSubmit, onBack, data, onChange, loading }) {

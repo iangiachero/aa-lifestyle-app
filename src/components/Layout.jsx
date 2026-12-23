@@ -14,6 +14,8 @@ const TEXT_FIELD = 'input, textarea, [contenteditable="true"]';
 
 // Last tap inside a text field, measured from the field's own top edge.
 let lastFieldTap = null;
+// The field written in since that tap: the caret has moved on from there.
+let writtenIn = null;
 
 // Bring the field being typed in into the middle of the space left above the
 // keyboard, by moving its own scroll container only. scrollIntoView also
@@ -28,6 +30,9 @@ function revealFocusedField() {
   while (box && box !== document.body) {
     const oy = getComputedStyle(box).overflowY;
     if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break;
+    // A sheet with nothing to scroll: past it there is only the page behind,
+    // and that moved away without bringing the field any closer.
+    if (getComputedStyle(box).position === 'fixed') return;
     box = box.parentElement;
   }
   if (!box || box === document.body) return;
@@ -37,7 +42,12 @@ function revealFocusedField() {
   // The note editor is taller than the space above the keyboard, so centering
   // it pushed its first lines off the top. What matters there is the caret:
   // it sits on the tapped line, or on the first one if focus came from code.
-  if (r.height > b.height * 0.8) target = r.top + (lastFieldTap?.el === el ? lastFieldTap.y : 0);
+  // Once something is written iOS follows it by itself, and going back to the
+  // tapped line took the one being written out of sight.
+  if (r.height > b.height * 0.8) {
+    if (writtenIn === el) return;
+    target = r.top + (lastFieldTap?.el === el ? lastFieldTap.y : 0);
+  }
   box.scrollBy({ top: target - (b.top + b.height / 2), behavior: 'smooth' });
 }
 
@@ -95,10 +105,18 @@ export default function Layout({ children, currentPageName }) {
   useEffect(() => {
     const onFieldTap = (e) => {
       const el = e.target.closest?.(TEXT_FIELD);
-      lastFieldTap = el ? { el, y: e.clientY - el.getBoundingClientRect().top } : null;
+      // A tap elsewhere leaves the caret where it is.
+      if (!el) return;
+      lastFieldTap = { el, y: e.clientY - el.getBoundingClientRect().top };
+      writtenIn = null;
     };
+    const onWrite = (e) => { writtenIn = e.target; };
     document.addEventListener('pointerdown', onFieldTap, true);
-    return () => document.removeEventListener('pointerdown', onFieldTap, true);
+    document.addEventListener('input', onWrite, true);
+    return () => {
+      document.removeEventListener('pointerdown', onFieldTap, true);
+      document.removeEventListener('input', onWrite, true);
+    };
   }, []);
   useEffect(() => {
     // In the native app Capacitor's Keyboard plugin owns resizing, and the
@@ -166,8 +184,11 @@ export default function Layout({ children, currentPageName }) {
         document.body.classList.toggle('keyboard-open', open);
         setKeyboardOpen(open);
         if (open && window.scrollY !== 0) window.scrollTo(0, 0);
-        if (open && kb !== shownHeight) revealFocusedField();
-        shownHeight = open ? kb : 0;
+        // Only when it covers more than before. Dragging the page lowers kb for
+        // a moment, and answering to that as well pulled the sheet back to the
+        // field each time one scrolled down to reach Save.
+        if (open && kb > shownHeight) revealFocusedField();
+        shownHeight = open ? Math.max(shownHeight, kb) : 0;
       });
     };
     vv.addEventListener('resize', update);
