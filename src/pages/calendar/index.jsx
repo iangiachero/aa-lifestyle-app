@@ -382,12 +382,15 @@ export default function CalendarIndex() {
         .maybeSingle();
       if (fetchError) throw fetchError;
 
+      // Its event goes first: once the birthday is gone nothing leads to it, and
+      // a failure here left it on the calendar.
+      if (birthday?.birthday_event_id) {
+        const { error: eventError } = await supabase.from('events').delete().eq('id', birthday.birthday_event_id);
+        if (eventError) throw eventError;
+      }
+
       const { error } = await supabase.from('birthdays').delete().eq('id', id);
       if (error) throw error;
-
-      if (birthday?.birthday_event_id) {
-        await supabase.from('events').delete().eq('id', birthday.birthday_event_id);
-      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries(['birthdays']);

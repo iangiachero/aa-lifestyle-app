@@ -91,7 +91,7 @@ function LeftDrawer({ open, onClose, onQuickAdd, birthdays, onAddBirthday, onDel
       setBdForm({ name: '', birth_date: '' });
       setShowBdForm(false);
     } catch {
-      alert('Could not save the birthday. Please check your connection and try again.');
+      // Already told in main.tsx; what was typed stays in the form.
     } finally {
       // Not only on success: a failed save left the button on "Saving..." for good.
       setBdSaving(false);

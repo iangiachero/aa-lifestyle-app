@@ -67,7 +67,7 @@ export default function NotificationSettings() {
         .from('notification_preferences')
         .select('*')
         .eq('user_id', user.id);
-      if (error) return [];
+      if (error) throw error;
       return data || [];
     },
     enabled: !!user?.id,

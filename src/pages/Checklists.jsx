@@ -495,7 +495,7 @@ export default function Checklists() {
 
   const checklistSeeded = useRef(false);
 
-  const { data: userChecklists = [], isLoading: checklistsLoading } = useQuery({
+  const { data: userChecklists = [], isSuccess: checklistsLoaded } = useQuery({
     queryKey: ['userChecklists'],
     queryFn: async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -511,7 +511,9 @@ export default function Checklists() {
   });
 
   useEffect(() => {
-    if (checklistSeeded.current || checklistsLoading) return;
+    // Only after a real answer: a list that failed to load looked empty, and the
+    // default checklists the user had deleted came back.
+    if (checklistSeeded.current || !checklistsLoaded) return;
     if (userChecklists.length < 5) {
       checklistSeeded.current = true;
       (async () => {
@@ -522,7 +524,7 @@ export default function Checklists() {
         }
       })();
     }
-  }, [userChecklists, checklistsLoading, queryClient]);
+  }, [userChecklists, checklistsLoaded, queryClient]);
 
   const { data: checklistProgress } = useQuery({
     queryKey: ['checklistProgress'],
@@ -619,6 +621,7 @@ export default function Checklists() {
       if (error) throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['checklistCustomItems'] }),
+    onError: () => showNotification('Could not delete the item'),
   });
 
   const createChecklistMutation = useMutation({
@@ -795,7 +798,6 @@ export default function Checklists() {
         });
         showNotification('Item deleted');
       },
-      onError: () => showNotification('Could not delete the item'),
     });
   }, [customItemsData, deleteCustomItemMutation, checkedItems, upsertProgressMutation]);
 
@@ -810,7 +812,11 @@ export default function Checklists() {
     };
   };
 
+  // Goes up when the sheet closes, so that a slow save closes its own sheet and
+  // not the next one, with the list typed in it since.
+  const addSheet = useRef(0);
   const closeAddChecklist = useCallback(() => {
+    addSheet.current += 1;
     dismissKeyboard();
     setShowAddChecklist(false);
     setNewChecklistName('');
@@ -838,6 +844,7 @@ export default function Checklists() {
       ? newChecklistItems
       : [...newChecklistItems, typed];
     if (items.length === 0) { showNotification('Please add at least one item'); return; }
+    const mine = addSheet.current;
     createChecklistMutation.mutate({
       name: newChecklistName.trim(),
       items,
@@ -847,6 +854,7 @@ export default function Checklists() {
     }, {
       // Closed only once saved: a name already in use used to lose the whole list.
       onSuccess: () => {
+        if (addSheet.current !== mine) return;
         closeAddChecklist();
         setNewChecklistColor('#6B7280');
         setNewChecklistCategory('Productivity');

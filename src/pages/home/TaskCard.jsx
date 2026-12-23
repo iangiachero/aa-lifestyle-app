@@ -18,7 +18,7 @@ export default function TaskCard() {
         .select('*')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false });
-      if (error) return [];
+      if (error) throw error;
       return data || [];
     },
     enabled: !!user?.id,

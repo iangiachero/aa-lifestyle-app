@@ -97,8 +97,15 @@ export default function PinVerify({ pinHash, onUnlock, onReset }) {
     if (!user?.id) return;
     setResetting(true);
     try {
-      await supabase.from('password_vault').delete().eq('user_id', user.id);
-      await supabase.from('users').update({ vault_pin_hash: null }).eq('user_id', user.id);
+      // In this order, and stopping at the first failure: with a new PIN set, the
+      // passwords left behind could no longer be opened.
+      const { error: entriesError } = await supabase.from('password_vault').delete().eq('user_id', user.id);
+      const { error } = entriesError ? { error: entriesError }
+        : await supabase.from('users').update({ vault_pin_hash: null }).eq('user_id', user.id);
+      if (error) {
+        alert('Could not reset the vault. Please check your connection and try again.');
+        return;
+      }
       localStorage.removeItem('vault_unlock_expiry');
       onReset();
     } finally {

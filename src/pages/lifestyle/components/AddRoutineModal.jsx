@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Plus, X, ChevronUp, Timer } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '../../../lib/supabase';
@@ -33,6 +33,9 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
   const [error, setError] = useState('');
 
   const isEditing = !!editingRoutine;
+  // Set as soon as the routine is in the database: if a later step fails, Save
+  // has to finish that one, not add a second.
+  const savedId = useRef(null);
 
   useEffect(() => {
     if (visible) {
@@ -43,6 +46,7 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
 
   useEffect(() => {
     if (visible) {
+      savedId.current = editingRoutine?.id ?? null;
       if (editingRoutine) {
         setForm({
           name: editingRoutine.name || '',
@@ -88,23 +92,33 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
     const durationVal = form.duration ? parseInt(form.duration, 10) : null;
 
     try {
-      let routineId;
-      if (isEditing) {
+      const details = { name: form.name.trim(), cycle: cycleFinal, duration_minutes: durationVal };
+      let oldStepIds = [];
+      if (savedId.current) {
         const { error: updateErr } = await supabase
           .from('lifestyle_routines')
-          .update({ name: form.name.trim(), cycle: cycleFinal, duration_minutes: durationVal })
-          .eq('id', editingRoutine.id);
+          .update(details)
+          .eq('id', savedId.current);
         if (updateErr) throw updateErr;
-        routineId = editingRoutine.id;
+        // As the database has them now. After a save that failed halfway, or one
+        // from another device, the steps on screen are not those, and all of them
+        // ended up in the routine twice.
+        const { data: oldSteps, error: readErr } = await supabase
+          .from('lifestyle_steps')
+          .select('id')
+          .eq('routine_id', savedId.current);
+        if (readErr) throw readErr;
+        oldStepIds = oldSteps.map(s => s.id);
       } else {
         const { data: routine, error: insertErr } = await supabase
           .from('lifestyle_routines')
-          .insert({ user_id: user.id, module_id: moduleId, name: form.name.trim(), cycle: cycleFinal, duration_minutes: durationVal, sort_order: 0 })
+          .insert({ user_id: user.id, module_id: moduleId, ...details, sort_order: 0 })
           .select()
           .single();
         if (insertErr) throw insertErr;
-        routineId = routine.id;
+        savedId.current = routine.id;
       }
+      const routineId = savedId.current;
 
       const validSteps = form.steps.filter(s => s.title.trim());
       if (validSteps.length > 0) {
@@ -119,7 +133,6 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
       }
 
       // The old steps go last, so a failed save can't leave the routine without any.
-      const oldStepIds = isEditing ? (editingRoutine.steps || []).map(s => s.id) : [];
       if (oldStepIds.length > 0) {
         const { error: oldErr } = await supabase.from('lifestyle_steps').delete().in('id', oldStepIds);
         if (oldErr) throw oldErr;

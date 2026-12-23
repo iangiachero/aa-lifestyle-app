@@ -20,7 +20,7 @@ export default function ScheduleCard() {
         .eq('user_id', user.id)
         .order('date', { ascending: true })
         .order('start_time', { ascending: true });
-      if (error) return [];
+      if (error) throw error;
       return data || [];
     },
     enabled: !!user?.id && isPro,

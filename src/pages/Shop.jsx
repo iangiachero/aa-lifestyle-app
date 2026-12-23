@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
@@ -93,7 +93,14 @@ export default function Shop() {
     // Shown at once: waiting for the server made ticking an item feel late.
     onMutate: async ({ id, updates }) => {
       await queryClient.cancelQueries({ queryKey: ['shopItems'] });
+      const before = queryClient.getQueryData(['shopItems'])?.find((i) => i.id === id);
       queryClient.setQueryData(['shopItems'], (items) => items?.map((i) => (i.id === id ? { ...i, ...updates } : i)));
+      return before;
+    },
+    // Not left to the reload below: on a bad connection that fails as well.
+    onError: (_error, { id }, before) => {
+      if (before) queryClient.setQueryData(['shopItems'], (items) => items?.map((i) => (i.id === id ? before : i)));
+      alert('Could not save the change. Please check your connection and try again.');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['shopItems'] }),
   });
@@ -134,7 +141,11 @@ export default function Shop() {
     setShowDialog(true);
   };
 
+  // Goes up when a sheet closes, so that a slow save closes its own sheet and
+  // not the next one, with what has been typed in it since.
+  const sheet = useRef(0);
   const closeDialog = () => {
+    sheet.current += 1;
     setShowDialog(false);
     setEditingItem(null);
     setNewItem(EMPTY_FORM);
@@ -143,13 +154,13 @@ export default function Shop() {
   const handleAdd = () => {
     if (!newItem.name.trim()) return;
     const item = { ...newItem, name: newItem.name.trim(), link: newItem.link.trim() };
+    const mine = sheet.current;
     const callbacks = {
       onSuccess: () => {
         // Categories start folded: open this one, or the item seems to be lost.
         setCollapsedCategories(prev => ({ ...prev, [item.category]: false }));
-        closeDialog();
+        if (sheet.current === mine) closeDialog();
       },
-      onError: () => alert('Could not save the item. Please check your connection and try again.'),
     };
     if (editingItem) updateMutation.mutate({ id: editingItem.id, updates: item }, callbacks);
     else insertMutation.mutate(item, callbacks);

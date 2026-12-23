@@ -70,7 +70,7 @@ export default function HomeOrganization() {
 
   const seeded = useRef(false);
 
-  const { data: orgTasks = [], isLoading } = useQuery({
+  const { data: orgTasks = [], isSuccess: tasksLoaded } = useQuery({
     queryKey: ['organizationTasks'],
     queryFn: async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -98,17 +98,20 @@ export default function HomeOrganization() {
         .eq('user_id', user.id)
         .order('sort_order', { ascending: true })
         .order('created_at', { ascending: true });
-      if (error) {
+      if (error?.code === 'PGRST205' || error?.code === '42P01') {
         console.warn('[HomeOrganization] home_org_categories unavailable:', error.message);
         return [];
       }
+      if (error) throw error;
       return data || [];
     },
     retry: false,
   });
 
   useEffect(() => {
-    if (seeded.current || isLoading) return;
+    // Only after a real answer: a list that failed to load looked empty, and the
+    // default items the user had deleted came back.
+    if (seeded.current || !tasksLoaded) return;
     const uniqueSections = new Set(orgTasks.map(t => t.section));
     if (uniqueSections.size < 10 && orgTasks.length < 100) {
       seeded.current = true;
@@ -120,7 +123,7 @@ export default function HomeOrganization() {
         }
       })();
     }
-  }, [orgTasks, isLoading, queryClient]);
+  }, [orgTasks, tasksLoaded, queryClient]);
 
   const createTaskMutation = useMutation({
     mutationFn: async (taskData) => {
@@ -134,10 +137,12 @@ export default function HomeOrganization() {
       return data;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['organizationTasks'] }),
+    // Offline it would wait without a word, with the field already empty.
+    networkMode: 'always',
     // 23505: titles are unique inside a section.
-    onError: (e) => window.alert(e?.code === '23505'
-      ? 'This item is already in the section.'
-      : 'Could not add the item. Please check your connection and try again.'),
+    onError: (e, { title }) => window.alert(e?.code === '23505'
+      ? `"${title}" is already in the section.`
+      : `Could not add "${title}". Please check your connection and try again.`),
   });
 
   const updateTaskMutation = useMutation({

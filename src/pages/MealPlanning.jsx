@@ -91,7 +91,7 @@ export default function MealPlanning() {
   /* ── Weekly auto-reset ──
      The plan starts fresh each week: on open, remove only meals meant for
      a week that is over. A meal is for the first such day on or after the
-     day it was written: Monday's breakfast entered on Sunday is tomorrow's,
+     day it was last written: Monday's breakfast entered on Sunday is tomorrow's,
      and going by created_at alone wiped everything planned over the weekend.
      This is derived from the row's own dates (not localStorage), so it
      behaves the same across devices and PWA storage evictions.
@@ -108,8 +108,7 @@ export default function MealPlanning() {
         .lt('created_at', weekStart.toISOString());
       if (error) return;
       const past = older.filter((meal) => {
-        const edited = new Date(meal.updated_at || meal.created_at);
-        const written = edited < weekStart ? edited : new Date(meal.created_at);
+        const written = new Date(meal.updated_at || meal.created_at);
         const daysAhead = (WEEK_DAYS.indexOf(meal.day) - ((written.getDay() + 6) % 7) + 7) % 7;
         return addDays(startOfDay(written), daysAhead) < weekStart;
       });

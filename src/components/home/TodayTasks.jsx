@@ -45,11 +45,15 @@ export default function TodayTasks({ tasks }) {
   const toggleTask = async (task) => {
     const newCompleted = !task.completed;
     setTickedHere((ids) => [...ids, task.id]);
-    await supabase
+    const { error } = await supabase
       .from('tasks')
       .update({ completed: newCompleted })
       .eq('id', task.id)
       .eq('user_id', user.id);
+    if (error) {
+      alert('Could not save the change. Please check your connection and try again.');
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ['tasks', user?.id] });
   };
 
@@ -99,7 +103,11 @@ export default function TodayTasks({ tasks }) {
 
   const confirmDeleteTask = async () => {
     if (!deleteTarget) return;
-    await supabase.from('tasks').delete().eq('id', deleteTarget.id).eq('user_id', user.id);
+    const { error } = await supabase.from('tasks').delete().eq('id', deleteTarget.id).eq('user_id', user.id);
+    if (error) {
+      alert('Could not delete the task. Please check your connection and try again.');
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ['tasks', user?.id] });
     setDeleteTarget(null);
   };

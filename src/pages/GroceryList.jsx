@@ -88,11 +88,16 @@ export default function GroceryList() {
       queryClient.invalidateQueries({ queryKey: ['groceryItems'] });
       showNotification('Item added');
     },
+    // Offline it would wait without a word, with the field already empty.
+    networkMode: 'always',
     onError: (_error, item) => {
       setNewItem((now) => (now.name ? now : item));
-      alert('Could not add the item. Please check your connection and try again.');
+      alert(`Could not add "${item.name.trim()}". Please check your connection and try again.`);
     },
   });
+
+  const showTick = (id, is_completed) => queryClient.setQueryData(['groceryItems'],
+    (items) => items?.map((i) => (i.id === id ? { ...i, is_completed } : i)));
 
   const toggleMutation = useMutation({
     mutationFn: async ({ id, is_completed }) => {
@@ -108,7 +113,12 @@ export default function GroceryList() {
     // Ticked at once: waiting for the server made each tap feel late in the shop.
     onMutate: async ({ id, is_completed }) => {
       await queryClient.cancelQueries({ queryKey: ['groceryItems'] });
-      queryClient.setQueryData(['groceryItems'], (items) => items?.map((i) => (i.id === id ? { ...i, is_completed } : i)));
+      showTick(id, is_completed);
+    },
+    // Not left to the reload below: on a bad connection that fails as well.
+    onError: (_error, { id, is_completed }) => {
+      showTick(id, !is_completed);
+      showNotification('Could not save the tick');
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['groceryItems'] }),
   });

@@ -61,7 +61,7 @@ export default function Tasks() {
         .select('*')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false });
-      if (error) return [];
+      if (error) throw error;
       return data || [];
     },
     enabled: !!user?.id,
@@ -92,12 +92,20 @@ export default function Tasks() {
   };
 
   const toggleTask = async (task) => {
-    await supabase.from('tasks').update({ completed: !task.completed }).eq('id', task.id).eq('user_id', user.id);
+    const { error } = await supabase.from('tasks').update({ completed: !task.completed }).eq('id', task.id).eq('user_id', user.id);
+    if (error) {
+      alert('Could not save the change. Please check your connection and try again.');
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ['tasks', user?.id] });
   };
 
   const deleteTask = async (taskId) => {
-    await supabase.from('tasks').delete().eq('id', taskId).eq('user_id', user.id);
+    const { error } = await supabase.from('tasks').delete().eq('id', taskId).eq('user_id', user.id);
+    if (error) {
+      alert('Could not delete the task. Please check your connection and try again.');
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ['tasks', user?.id] });
   };
 

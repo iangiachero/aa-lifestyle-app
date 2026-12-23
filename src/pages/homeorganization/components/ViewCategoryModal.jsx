@@ -6,24 +6,22 @@ import { supabase } from '../../../lib/supabase';
 
 function QuickAddModal({ sectionId, onClose, onAdd }) {
   const [title, setTitle] = useState('');
-  const [saving, setSaving] = useState(false);
   const inputRef = useRef(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) return;
-    setSaving(true);
+    // Emptied at once and with the caret in place, so a list can be typed in one
+    // go: emptied after the save, it took the next item away with it.
+    setTitle('');
+    inputRef.current?.focus({ preventScroll: true });
     try {
       await onAdd({ title: trimmed, color_tag: '#6B7280', section: sectionId });
-      setTitle('');
     } catch {
-      // The page has already told the user why; the text stays to be corrected.
-    } finally {
-      setSaving(false);
+      // The page has already told the user why; the text comes back to be corrected.
+      setTitle((now) => now || trimmed);
     }
-    // Stay open with the caret in place so a list can be typed in one go.
-    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   };
 
   return (
@@ -69,10 +67,10 @@ function QuickAddModal({ sectionId, onClose, onAdd }) {
 
           <button
             type="submit"
-            disabled={!title.trim() || saving}
+            disabled={!title.trim()}
             className="w-full py-3.5 rounded-xl bg-gradient-to-br from-[#D4B978] to-[#C9A962] text-[#0A0A0A] font-medium text-sm tracking-wide shadow-[0_4px_12px_rgba(201,169,98,0.3)] hover:shadow-[0_4px_16px_rgba(201,169,98,0.4)] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {saving ? 'Adding…' : 'Add Item'}
+            Add Item
           </button>
         </form>
       </motion.div>

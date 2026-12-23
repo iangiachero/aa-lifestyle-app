@@ -58,6 +58,8 @@ const DATE_INPUT_STYLE = {
   boxSizing: 'border-box',
 };
 
+const tellDeleteFailed = () => alert('Could not delete the event. Please check your connection and try again.');
+
 export default function TodaySchedule({ events }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -230,10 +232,10 @@ export default function TodaySchedule({ events }) {
     const realId = getRealId(deleteTarget.id);
     const baseEventId = deleteTarget.baseEventId ? getRealId(deleteTarget.baseEventId) : null;
     const idToDelete = baseEventId || realId;
-    try {
-      await supabase.from('events').delete().eq('id', idToDelete).eq('user_id', user.id);
-    } catch (err) {
-      console.error('Delete event error:', err);
+    const { error } = await supabase.from('events').delete().eq('id', idToDelete).eq('user_id', user.id);
+    if (error) {
+      tellDeleteFailed();
+      return;
     }
     queryClient.invalidateQueries({ queryKey: ['events', user?.id] });
     setDeleteTarget(null);
@@ -252,23 +254,17 @@ export default function TodaySchedule({ events }) {
         if (baseEvent) {
           const currentExceptions = baseEvent.recurrence_exceptions || [];
           if (!currentExceptions.includes(event.date)) {
-            try {
-              await supabase
-                .from('events')
-                .update({ recurrence_exceptions: [...currentExceptions, event.date] })
-                .eq('id', baseId);
-            } catch (err) {
-              console.error('Exception update error:', err);
-            }
+            const { error } = await supabase
+              .from('events')
+              .update({ recurrence_exceptions: [...currentExceptions, event.date] })
+              .eq('id', baseId);
+            if (error) tellDeleteFailed();
           }
           queryClient.invalidateQueries({ queryKey: ['events', user?.id] });
         }
       } else {
-        try {
-          await supabase.from('events').delete().eq('id', baseId).eq('user_id', user.id);
-        } catch (err) {
-          console.error('Delete series error:', err);
-        }
+        const { error } = await supabase.from('events').delete().eq('id', baseId).eq('user_id', user.id);
+        if (error) tellDeleteFailed();
         queryClient.invalidateQueries({ queryKey: ['events', user?.id] });
       }
     }

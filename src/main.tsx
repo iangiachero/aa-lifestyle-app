@@ -1,18 +1,29 @@
 //src/main.tsx
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider, type Query } from '@tanstack/react-query';
 import App from './App.tsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { ModalProvider } from './context/ModalContext.jsx';
 import './index.css';
 
+// A list that could not be loaded is asked for again at the first occasion:
+// otherwise it stayed empty, or old, until the app was closed.
+const ifFailed = (query: Query) => query.state.status === 'error';
+
 const queryClient = new QueryClient({
+  // A failed save is always told. Where the page has no message of its own the
+  // habit, the item or the tick just stayed as it was, and passed for saved.
+  mutationCache: new MutationCache({
+    onError: (_error, _variables, _result, mutation) => {
+      if (!mutation.options.onError) alert('Could not save the change. Please check your connection and try again.');
+    },
+  }),
   defaultOptions: {
     queries: {
-      refetchOnWindowFocus: false,
-      refetchOnMount: false,
-      refetchOnReconnect: false,
+      refetchOnWindowFocus: ifFailed,
+      refetchOnMount: ifFailed,
+      refetchOnReconnect: ifFailed,
       retry: 1,
       retryDelay: 1000,
       staleTime: 5 * 60 * 1000,
