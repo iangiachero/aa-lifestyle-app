@@ -121,7 +121,8 @@ export default function EventModal({
                     e.target.dataset.selected = '1';
                     e.target.setSelectionRange(0, e.target.value.length);
                   }}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && eventData.title.trim() && !isSaving) onSave(); }}
+                  // "done" only puts the keyboard away: date and time come after the title.
+                  onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                 />
               </div>
 

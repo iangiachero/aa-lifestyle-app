@@ -45,6 +45,20 @@ export function withStartDate(event, newDate) {
 }
 
 /**
+ * End date to store after an edit in a sheet that only shows the start date
+ * (Home): it follows the start, as in the Calendar. An event that ran past
+ * midnight and now ends after it starts fits in one day again.
+ */
+export function endDateAfterEdit(original, edited) {
+  const moved = withStartDate(original, edited.date).end_date;
+  if (!moved) return null;
+  const hhmm = (time) => (time || '').slice(0, 5);
+  const ranPastMidnight = original.end_time && hhmm(original.end_time) <= hhmm(original.start_time)
+    && moved === addDays(edited.date, 1);
+  return ranPastMidnight && hhmm(edited.end_time) > hhmm(edited.start_time) ? null : moved;
+}
+
+/**
  * Returns the event with `start_time` set to `newStart` and `end_time` moved
  * to keep the previous duration (one hour if there was no usable one).
  *

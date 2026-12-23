@@ -27,6 +27,7 @@ import EventModal from './components/EventModal';
 import RecurrenceDialog from './components/RecurrenceDialog';
 
 import { expandRecurringEvents, expandMultiDayEvents, getRecurrenceRangeForCalendar } from '../../utils/recurrence';
+import { withStartDate, withStartTime } from '../../utils/eventTime';
 import { getHolidaysForRange } from '../../utils/holidays';
 
 const DAY_ABBR = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -561,21 +562,15 @@ export default function CalendarIndex() {
     const hasTimeChange = newStartTime && (event.start_time !== newStartTime || event.end_time !== newEndTime);
     if (!hasDateChange && !hasTimeChange) return;
 
-    let newEndDate = event.end_date || null;
-    if (hasDateChange && event.end_date && event.end_date !== event.date) {
-      const oldStart = parseISO(event.date);
-      const oldEnd = parseISO(event.end_date);
-      const diffMs = oldEnd.getTime() - oldStart.getTime();
-      const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-      const newStart = parseISO(newDate);
-      newEndDate = format(addDays(newStart, diffDays), 'yyyy-MM-dd');
-    }
-
+    // The event form's rules: the length is kept, and an end past midnight falls
+    // on the next day. On the hours alone, 11 PM to midnight could not be moved.
+    let moved = withStartDate(event, newDate);
+    if (hasTimeChange) moved = withStartTime(moved, newStartTime, { supportsEndDate: true });
     const updatedFields = {
-      date: newDate,
-      ...(newEndDate && { end_date: newEndDate }),
-      ...(newStartTime && { start_time: newStartTime }),
-      ...(newEndTime && { end_time: newEndTime }),
+      date: moved.date,
+      end_date: moved.end_date && moved.end_date !== moved.date ? moved.end_date : null,
+      start_time: moved.start_time,
+      end_time: moved.end_time,
     };
     queryClient.setQueryData(['events', user?.id], (old) =>
       (old || []).map((e) => (e.id === eventId ? { ...e, ...updatedFields } : e))

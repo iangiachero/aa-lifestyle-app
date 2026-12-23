@@ -297,7 +297,8 @@ export default function Tasks() {
                     autoFocus={!editingTask}
                     enterKeyHint="done"
                     autoCapitalize="sentences"
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !loading) handleSaveTask(); }}
+                    // "done" only puts the keyboard away: the due date comes after the name.
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                     className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">

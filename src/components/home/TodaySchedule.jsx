@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar, Repeat, Pencil as Edit2, Trash2, X } from 'lucide-react';
-import { isToday, parseISO, startOfDay, endOfDay } from 'date-fns';
+import { differenceInCalendarDays, format, isToday, parseISO, startOfDay, endOfDay } from 'date-fns';
 import { expandRecurringEvents, expandMultiDayEvents } from '../../utils/recurrence';
 import { supabase } from '../../lib/supabase';
 import { useQueryClient } from '@tanstack/react-query';
@@ -11,7 +11,16 @@ import { useToday } from '../../hooks/useToday';
 import CustomSelect from '../ui/CustomSelect';
 import ColorPicker from '../ui/ColorPicker';
 import TimePicker from '../ui/TimePicker';
-import { withStartTime } from '../../utils/eventTime';
+import { endDateAfterEdit, withStartTime } from '../../utils/eventTime';
+
+// "Until 1:00 AM" for tonight's party, "Until Dec 22" for a trip.
+function untilLabel(event) {
+  const overnight = event.is_first_day && event.end_time <= event.start_time
+    && differenceInCalendarDays(parseISO(event.end_date), parseISO(event.date)) === 1;
+  return event.is_multi_day && !event.is_last_day && !overnight
+    ? format(parseISO(event.end_date), 'MMM d')
+    : formatTime(event.end_time);
+}
 
 function formatTime(time) {
   if (!time) return null;
@@ -79,9 +88,9 @@ export default function TodaySchedule({ events }) {
         }
       })
       .sort((a, b) => {
-        if (!a.start_time) return 1;
-        if (!b.start_time) return -1;
-        return a.start_time.localeCompare(b.start_time);
+        // What began on an earlier day is already on when today starts.
+        const begins = (e) => (e.is_multi_day && !e.is_first_day ? '' : e.start_time || '99');
+        return begins(a).localeCompare(begins(b));
       });
   }, [events, todayKey]);
 
@@ -110,6 +119,7 @@ export default function TodaySchedule({ events }) {
         isRecurringInstance: true,
         baseEventId: baseId,
         originalDate: event.date,
+        end_date: event.end_date,
       });
       setEventData({
         title: base.title || '',
@@ -158,6 +168,7 @@ export default function TodaySchedule({ events }) {
         const { error } = await supabase.from('events').insert({
           title: eventData.title,
           date: eventData.date,
+          end_date: endDateAfterEdit({ ...editingEvent, date: editingEvent.originalDate }, eventData),
           start_time: eventData.start_time || null,
           end_time: eventData.end_time || null,
           category: eventData.category,
@@ -168,17 +179,12 @@ export default function TodaySchedule({ events }) {
         });
         if (error) throw error;
       } else {
-        // Same rule as the Calendar's EventModal: a multi-day event can't end
-        // before it starts, and an end equal to the start is stored as null.
-        const endDate = editingEvent.end_date && editingEvent.end_date > eventData.date
-          ? editingEvent.end_date
-          : null;
         const { error } = await supabase
           .from('events')
           .update({
             title: eventData.title,
             date: eventData.date,
-            end_date: endDate,
+            end_date: endDateAfterEdit(editingEvent, eventData),
             start_time: eventData.start_time || null,
             end_time: eventData.end_time || null,
             category: eventData.category,
@@ -289,7 +295,7 @@ export default function TodaySchedule({ events }) {
           return (
           <div key={event.id} className="flex items-start gap-2.5">
             <div className="text-[10px] text-[color:var(--app-gold)] font-light w-12 pt-0.5 flex-shrink-0">
-              {allDay ? 'All day' : formatTime(event.start_time)}
+              {allDay ? 'All day' : event.is_multi_day && !event.is_first_day ? 'Continues' : formatTime(event.start_time)}
             </div>
             <div className="flex-1 min-w-0 bg-[color:var(--app-bg)] rounded-xl px-2.5 py-2 border-l-2 overflow-hidden" style={{ borderLeftColor: event.color || '#C9A962' }}>
               <div className="flex items-center gap-1.5">
@@ -313,7 +319,7 @@ export default function TodaySchedule({ events }) {
               </div>
               {!allDay && event.end_time && (
                 <div className="text-[11px] text-[color:var(--app-text-2)] mt-0.5" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 300, letterSpacing: '0.02em' }}>
-                  Until {formatTime(event.end_time)}
+                  Until {untilLabel(event)}
                 </div>
               )}
             </div>
@@ -495,7 +501,7 @@ export default function TodaySchedule({ events }) {
                     onChange={(e) => setEventData({ ...eventData, title: e.target.value })}
                     className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none font-light"
                     enterKeyHint="done"
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !loading) handleSaveEvent(); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                   />
                 </div>
 

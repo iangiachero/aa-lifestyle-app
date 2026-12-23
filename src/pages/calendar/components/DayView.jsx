@@ -1,6 +1,6 @@
 //src/pages/calendar/components/DayView.jsx
 import React, { useState, useRef, useEffect } from 'react';
-import { format, isToday } from 'date-fns';
+import { differenceInCalendarDays, format, isToday, parseISO } from 'date-fns';
 import { Calendar, Repeat } from 'lucide-react';
 import { UI, TIME_SLOTS, getBlockStyle, isBirthdayOnDate, isBirthdayTwin, formatTime, getBirthdayCountdown, calculateAge, getAgeOrdinal } from '../constants';
 
@@ -9,13 +9,22 @@ const SLOT_HEIGHT = 80;
 function computeNewTimes(slotIndex, offsetMinutes, durationMinutes) {
   const startMinutes = slotIndex * 60 + Math.round(offsetMinutes / 15) * 15;
   const clamped = Math.max(0, Math.min(startMinutes, 23 * 60 + 45));
-  const endMinutes = clamped + durationMinutes;
-  const clampedEnd = Math.min(endMinutes, 24 * 60);
+  const endMinutes = (clamped + durationMinutes) % (24 * 60);
   const sh = Math.floor(clamped / 60).toString().padStart(2, '0');
   const sm = (clamped % 60).toString().padStart(2, '0');
-  const eh = Math.floor(clampedEnd / 60).toString().padStart(2, '0');
-  const em = (clampedEnd % 60).toString().padStart(2, '0');
+  const eh = Math.floor(endMinutes / 60).toString().padStart(2, '0');
+  const em = (endMinutes % 60).toString().padStart(2, '0');
   return [`${sh}:${sm}`, `${eh}:${em}`];
+}
+
+// The part of an event that falls on the day shown. After midnight it goes on at
+// the top of the next day: drawn by its start time, 11 PM to 1 AM was there again
+// at 11 PM. Without an end date, an end before the start is only an old mistake.
+function hoursOnDay(event) {
+  const start = event.start_time.slice(0, 5);
+  const end = event.end_time.slice(0, 5);
+  if (end > start || !event.end_date || event.end_date <= event.date) return [start, end];
+  return event.is_last_day ? ['00:00', end] : [start, '24:00'];
 }
 
 // Assigns overlapping events to side-by-side columns.
@@ -23,8 +32,7 @@ function computeNewTimes(slotIndex, offsetMinutes, durationMinutes) {
 function computeOverlapLayout(events) {
   const items = events
     .map((e) => {
-      const [sh, sm] = (e.start_time || '00:00').split(':').map(Number);
-      const [eh, em] = (e.end_time || '00:00').split(':').map(Number);
+      const [[sh, sm], [eh, em]] = hoursOnDay(e).map((time) => time.split(':').map(Number));
       const start = sh * 60 + sm;
       // Enforce the same 40px visual minimum so short back-to-back events still split columns
       const end = Math.max(eh * 60 + em, start + 30);
@@ -82,7 +90,7 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
   const scrollRef = useRef(null);
   useEffect(() => {
     if (!scrollRef.current) return;
-    const first = Math.min(...dayEvents.map((e) => parseInt(e.start_time, 10)));
+    const first = Math.min(...dayEvents.map((e) => parseInt(hoursOnDay(e)[0], 10)));
     const hour = isToday(selectedDate) ? new Date().getHours() : Number.isFinite(first) ? first : 8;
     scrollRef.current.scrollTop = Math.max(0, hour - 1) * SLOT_HEIGHT;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the day changes
@@ -93,7 +101,9 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
     const offsetY = e.clientY - rect.top;
     const [startH, startM] = event.start_time.split(':').map(Number);
     const [endH, endM] = event.end_time.split(':').map(Number);
-    const durationMinutes = (endH * 60 + endM) - (startH * 60 + startM);
+    const days = event.end_date ? Math.max(0, differenceInCalendarDays(parseISO(event.end_date), parseISO(event.date))) : 0;
+    const length = days * 24 * 60 + (endH * 60 + endM) - (startH * 60 + startM);
+    const durationMinutes = length > 0 ? length : 60; // as withStartTime does
     const offsetMinutes = (offsetY / SLOT_HEIGHT) * 60;
     setDragState({ event, durationMinutes, offsetMinutes });
     e.dataTransfer.effectAllowed = 'move';
@@ -121,7 +131,9 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
       setDropTarget(null);
       return;
     }
-    onEventDrop(dragState.event.id, dateStr, dropTarget.newStart, dropTarget.newEnd);
+    // Its own date, not the one on screen: only the time changes here, and on the
+    // second day of a longer event the start jumped to that day.
+    onEventDrop(dragState.event.id, dragState.event.date, dropTarget.newStart, dropTarget.newEnd);
     setDragState(null);
     setDropTarget(null);
   };
@@ -263,14 +275,16 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
           )}
 
           {dayEvents.map((event) => {
-            const style = getBlockStyle(event.start_time, event.end_time);
+            const [from, to] = hoursOnDay(event);
+            const style = getBlockStyle(from, to);
             const isDragging = dragState?.event?.id === event.id;
             const lay = overlapLayout[event.id] || { col: 0, cols: 1 };
             const colFraction = lay.col / lay.cols;
             return (
               <div
                 key={event.id}
-                draggable
+                // What's left after midnight moves with its start, on the day before.
+                draggable={from === event.start_time.slice(0, 5)}
                 onDragStart={(e) => {
                   e.stopPropagation();
                   handleDragStart(e, event);

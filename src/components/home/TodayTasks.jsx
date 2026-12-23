@@ -281,7 +281,7 @@ export default function TodayTasks({ tasks }) {
                           onChange={(e) => setTaskData({ ...taskData, title: e.target.value })}
                           className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none"
                           enterKeyHint="done"
-                          onKeyDown={(e) => { if (e.key === 'Enter' && !loading) handleSaveTask(); }}
+                          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-3">
