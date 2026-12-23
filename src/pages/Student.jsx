@@ -8,6 +8,7 @@ import CustomSelect from '../components/ui/CustomSelect';
 import DatePicker from '../components/ui/DatePicker';
 import TimePicker from '../components/ui/TimePicker';
 import ColorPicker from '../components/ui/ColorPicker';
+import { withStartTime } from '../utils/eventTime';
 
 const CLASS_CATEGORIES = ['Math', 'English / Composition', 'Science', 'History', 'Elective', 'Custom'];
 const DAYS = ['M', 'T', 'W', 'Th', 'F'];
@@ -42,9 +43,17 @@ function fmtDate(d) {
   return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function todayStr() {
-  return new Date().toISOString().split('T')[0];
+// Named as in SEMESTERS; December belongs to that year's winter term.
+function currentSemester() {
+  const now = new Date();
+  const month = now.getMonth();
+  const term = month < 5 ? 'Spring' : month < 7 ? 'Summer' : month < 11 ? 'Fall' : 'Winter';
+  const label = `${term} ${now.getFullYear()}`;
+  return SEMESTERS.includes(label) ? label : SEMESTERS[SEMESTERS.length - 1];
 }
+
+// Soonest first and undated last, the order the database returns them in.
+const byDueDate = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999');
 
 // "3 days left" / "Due today" / "2 days overdue", shown on every dated block.
 function dueStatus(dateStr) {
@@ -82,7 +91,8 @@ export default function Student() {
   const { user } = useAuth();
   const { openModal: registerModal, closeModal: unregisterModal } = useModal();
 
-  const [semester, setSemester] = useState('Spring 2026');
+  // null until we know which semester to open.
+  const [semester, setSemester] = useState(() => localStorage.getItem('student_semester'));
   const [classes, setClasses] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [loadingClasses, setLoadingClasses] = useState(true);
@@ -114,8 +124,29 @@ export default function Student() {
   const [projectForm, setProjectForm] = useState(EMPTY_PROJECT);
   const [customForm, setCustomForm] = useState(EMPTY_CUSTOM);
 
+  const chooseSemester = (value) => {
+    localStorage.setItem('student_semester', value);
+    setSemester(value);
+  };
+
+  // Nothing chosen on this device yet: open the semester of the newest entry, or
+  // the current one. The page always opened on Spring 2026, so by autumn the
+  // user's own classes were hidden behind the wrong semester on every visit.
+  useEffect(() => {
+    if (semester || !user) return;
+    const tables = ['student_classes', 'student_assignments', 'student_exams', 'student_study_sessions', 'student_projects', 'student_custom_blocks'];
+    Promise.all(tables.map((table) => supabase
+      .from(table).select('semester, created_at').eq('user_id', user.id)
+      .order('created_at', { ascending: false }).limit(1)
+    )).then((results) => {
+      const newest = results.flatMap(({ data }) => data || [])
+        .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))[0];
+      setSemester((now) => now || newest?.semester || currentSemester());
+    });
+  }, [semester, user]);
+
   const fetchClasses = useCallback(async () => {
-    if (!user) return;
+    if (!user || !semester) return;
     setLoadingClasses(true);
     const { data } = await supabase
       .from('student_classes')
@@ -128,7 +159,7 @@ export default function Student() {
   }, [user, semester]);
 
   const fetchAssignments = useCallback(async () => {
-    if (!user) return;
+    if (!user || !semester) return;
     setLoadingAssignments(true);
     const { data } = await supabase
       .from('student_assignments')
@@ -144,7 +175,7 @@ export default function Student() {
   // read back or rendered — so adding one appeared to do nothing. Same query
   // shape as the two that already worked.
   const fetchBlocks = useCallback(async () => {
-    if (!user) return;
+    if (!user || !semester) return;
     setLoadingBlocks(true);
     const withClass = '*, student_classes(class_name, color)';
     const base = (table) => supabase
@@ -168,31 +199,24 @@ export default function Student() {
     fetchBlocks();
   }, [fetchClasses, fetchAssignments, fetchBlocks]);
 
-  const today = todayStr();
-
-  const visibleAssignments = useMemo(() => {
-    return assignments.filter(a => {
-      if (a.completed) return false;
-      if (a.due_date && a.due_date < today) return false;
-      return true;
-    });
-  }, [assignments, today]);
+  // Late ones stay in the list, with their "days overdue" badge: they used to
+  // disappear the day after the due date, done or not.
+  const visibleAssignments = useMemo(() => assignments.filter(a => !a.completed), [assignments]);
 
   const completedAssignments = useMemo(() => {
     return assignments.filter(a => a.completed);
   }, [assignments]);
 
-  const upcoming = visibleAssignments[0] || null;
-
   async function toggleAssignment(id) {
     const a = assignments.find(x => x.id === id);
     if (!a) return;
-    const newCompleted = !a.completed;
-    await supabase.from('student_assignments').update({
-      completed: newCompleted,
-      completed_at: newCompleted ? new Date().toISOString() : null,
-    }).eq('id', id);
-    setAssignments(prev => prev.map(x => x.id === id ? { ...x, completed: newCompleted, completed_at: newCompleted ? new Date().toISOString() : null } : x));
+    const changes = { completed: !a.completed, completed_at: a.completed ? null : new Date().toISOString() };
+    setAssignments(prev => prev.map(x => x.id === id ? { ...x, ...changes } : x));
+    const { error } = await supabase.from('student_assignments').update(changes).eq('id', id);
+    if (error) {
+      setAssignments(prev => prev.map(x => x.id === id ? a : x));
+      window.alert(`Could not update: ${error.message}`);
+    }
   }
 
   function openModal(type) {
@@ -247,20 +271,33 @@ export default function Student() {
     if (!classForm.class_name.trim()) return;
     setSaving(true);
     const payload = { ...classForm, user_id: user.id, semester, updated_at: new Date().toISOString() };
-    if (editingItem) {
-      const { error } = await supabase.from('student_classes').update(payload).eq('id', editingItem.id);
-      if (!error) setClasses(prev => prev.map(c => c.id === editingItem.id ? { ...c, ...payload } : c));
-    } else {
-      const { data, error } = await supabase.from('student_classes').insert(payload).select().single();
-      if (!error && data) setClasses(prev => [...prev, data]);
-    }
+    const { data, error } = editingItem
+      ? await supabase.from('student_classes').update(payload).eq('id', editingItem.id)
+      : await supabase.from('student_classes').insert(payload).select().single();
     setSaving(false);
+    if (error) {
+      window.alert(`Could not save: ${error.message}`);
+      return;
+    }
+    if (editingItem) {
+      setClasses(prev => prev.map(c => c.id === editingItem.id ? { ...c, ...payload } : c));
+      // The rows below carry the class name and colour with them.
+      fetchAssignments();
+      fetchBlocks();
+    } else {
+      setClasses(prev => [...prev, data]);
+    }
     closeModal();
   }
 
   async function deleteClass(id) {
-    await supabase.from('student_classes').delete().eq('id', id);
+    const name = classes.find(c => c.id === id)?.class_name;
+    if (!window.confirm(`Delete the class "${name}"?`)) return;
+    const { error } = await supabase.from('student_classes').delete().eq('id', id);
+    if (error) { window.alert(`Could not delete: ${error.message}`); return; }
     setClasses(prev => prev.filter(c => c.id !== id));
+    fetchAssignments();
+    fetchBlocks();
   }
 
   function openEditAssignment(a) {
@@ -277,30 +314,30 @@ export default function Student() {
   async function saveAssignment() {
     if (!assignForm.title.trim()) return;
     setSaving(true);
-    if (editingItem) {
-      const payload = {
-        ...assignForm,
-        class_id: assignForm.class_id || null,
-        due_date: assignForm.due_date || null,
-      };
-      const { data, error } = await supabase.from('student_assignments').update(payload).eq('id', editingItem.id).select('*, student_classes(class_name, color)').single();
-      if (!error && data) setAssignments(prev => prev.map(a => a.id === editingItem.id ? data : a).sort((a, b) => (a.due_date || '') > (b.due_date || '') ? 1 : -1));
-    } else {
-      const payload = {
-        ...assignForm, user_id: user.id, semester,
-        class_id: assignForm.class_id || null,
-        due_date: assignForm.due_date || null,
-        completed: false,
-      };
-      const { data, error } = await supabase.from('student_assignments').insert(payload).select('*, student_classes(class_name, color)').single();
-      if (!error && data) setAssignments(prev => [...prev, data].sort((a, b) => (a.due_date || '') > (b.due_date || '') ? 1 : -1));
-    }
+    const write = (row) => (editingItem
+      ? supabase.from('student_assignments').update(row).eq('id', editingItem.id)
+      : supabase.from('student_assignments').insert({ ...row, user_id: user.id, semester, completed: false })
+    ).select('*, student_classes(class_name, color)').single();
+
+    const { color, ...rest } = { ...assignForm, class_id: assignForm.class_id || null, due_date: assignForm.due_date || null };
+    let { data, error } = await write({ ...rest, color });
+    // Where the `color` column was never added the whole assignment was refused,
+    // and the sheet closed as if it had been saved. Better without its colour.
+    if (error && (error.code === 'PGRST204' || /color/.test(error.message || ''))) ({ data, error } = await write(rest));
     setSaving(false);
+    if (error) {
+      window.alert(`Could not save: ${error.message}`);
+      return;
+    }
+    setAssignments(prev => [...prev.filter(a => a.id !== data.id), data].sort(byDueDate));
     closeModal();
   }
 
   async function deleteAssignment(id) {
-    await supabase.from('student_assignments').delete().eq('id', id);
+    const title = assignments.find(a => a.id === id)?.title;
+    if (!window.confirm(`Delete "${title}"?`)) return;
+    const { error } = await supabase.from('student_assignments').delete().eq('id', id);
+    if (error) { window.alert(`Could not delete: ${error.message}`); return; }
     setAssignments(prev => prev.filter(a => a.id !== id));
   }
 
@@ -341,7 +378,8 @@ export default function Student() {
     await saveBlock('student_study_sessions', {
       ...sessionForm, user_id: user.id, semester,
       class_id: sessionForm.class_id || null,
-      session_date: sessionForm.session_date || null
+      session_date: sessionForm.session_date || null,
+      duration_minutes: parseInt(sessionForm.duration_minutes, 10) || 60
     });
   }
 
@@ -372,6 +410,7 @@ export default function Student() {
   }
 
   async function deleteBlock(table, id, setter) {
+    if (!window.confirm('Delete this item?')) return;
     const { error } = await supabase.from(table).delete().eq('id', id);
     if (error) { window.alert(`Could not delete: ${error.message}`); return; }
     setter(prev => prev.filter(x => x.id !== id));
@@ -410,8 +449,8 @@ export default function Student() {
         {/* Semester Selector */}
         <div className="page-safe-x">
           <CustomSelect
-            value={semester}
-            onChange={(val) => setSemester(val)}
+            value={semester || ''}
+            onChange={chooseSemester}
             options={SEMESTERS.map(s => ({ value: s, label: s }))}
           />
         </div>
@@ -463,9 +502,11 @@ export default function Student() {
                     </div>
                     {cls.is_online ? (
                       <span className="inline-block text-[10px] px-1.5 py-0.5 rounded-full bg-[rgba(201,169,98,0.15)] text-[color:var(--app-gold)] border border-[rgba(201,169,98,0.3)]">Online</span>
-                    ) : (cls.meeting_days?.length > 0 || cls.meeting_start_time) ? (
+                    ) : cls.meeting_days?.length > 0 ? (
+                      // Only with days: the form fills in 9:00, so a class with no
+                      // schedule claimed to meet at 9 AM.
                       <p className="text-[11px] text-[color:var(--app-text-3)] leading-tight">
-                        {cls.meeting_days?.join(' ')}
+                        {cls.meeting_days.join(' ')}
                         {cls.meeting_start_time ? ` · ${fmtTime(cls.meeting_start_time)}` : ''}
                       </p>
                     ) : null}
@@ -750,7 +791,10 @@ export default function Student() {
                         <div className="grid grid-cols-2 gap-3 mt-2">
                           <div>
                             <label className="text-xs text-[color:var(--app-text-3)] mb-1 block">Start</label>
-                            <TimePicker value={classForm.meeting_start_time} onChange={v => setClassForm(prev => ({ ...prev, meeting_start_time: v }))} placeholder="Start" />
+                            <TimePicker value={classForm.meeting_start_time} onChange={v => setClassForm(prev => {
+                              const { start_time, end_time } = withStartTime({ start_time: prev.meeting_start_time, end_time: prev.meeting_end_time }, v);
+                              return { ...prev, meeting_start_time: start_time, meeting_end_time: end_time };
+                            })} placeholder="Start" />
                           </div>
                           <div>
                             <label className="text-xs text-[color:var(--app-text-3)] mb-1 block">End</label>
@@ -836,7 +880,7 @@ export default function Student() {
                       placeholder="Topics to study, location, etc." rows={3}
                       className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-sm text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none resize-none mt-2" />
                   </Collapsible>
-                  <ModalButtons onCancel={closeModal} onSave={saveExam} saving={saving} disabled={!examForm.title.trim()} />
+                  <ModalButtons onCancel={closeModal} onSave={saveExam} saving={saving} disabled={!examForm.title.trim()} label={editingItem ? 'Save Changes' : 'Add'} />
                 </>
               )}
 
@@ -853,10 +897,10 @@ export default function Student() {
                     <TimePicker value={sessionForm.start_time} onChange={v => setSessionForm(prev => ({ ...prev, start_time: v }))} placeholder="Select time" />
                   </Field>
                   <Field label="Duration (Minutes)">
-                    <input type="number" value={sessionForm.duration_minutes} onChange={e => setSessionForm(prev => ({ ...prev, duration_minutes: parseInt(e.target.value) || 60 }))}
+                    <input type="number" inputMode="numeric" value={sessionForm.duration_minutes} onChange={e => setSessionForm(prev => ({ ...prev, duration_minutes: e.target.value }))}
                       min={5} step={5} className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-sm text-[color:var(--app-text)] focus:border-[#C9A962] focus:outline-none" />
                   </Field>
-                  <ModalButtons onCancel={closeModal} onSave={saveSession} saving={saving} />
+                  <ModalButtons onCancel={closeModal} onSave={saveSession} saving={saving} label={editingItem ? 'Save Changes' : 'Add'} />
                 </>
               )}
 
@@ -879,7 +923,7 @@ export default function Student() {
                       placeholder="Add any notes or details" rows={3}
                       className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-sm text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none resize-none mt-2" />
                   </Collapsible>
-                  <ModalButtons onCancel={closeModal} onSave={saveProject} saving={saving} disabled={!projectForm.title.trim()} />
+                  <ModalButtons onCancel={closeModal} onSave={saveProject} saving={saving} disabled={!projectForm.title.trim()} label={editingItem ? 'Save Changes' : 'Add'} />
                 </>
               )}
 
@@ -912,7 +956,7 @@ export default function Student() {
                       placeholder="Add any notes or details" rows={3}
                       className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-sm text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none resize-none mt-2" />
                   </Collapsible>
-                  <ModalButtons onCancel={closeModal} onSave={saveCustom} saving={saving} disabled={!customForm.title.trim()} />
+                  <ModalButtons onCancel={closeModal} onSave={saveCustom} saving={saving} disabled={!customForm.title.trim()} label={editingItem ? 'Save Changes' : 'Add'} />
                 </>
               )}
             </div>

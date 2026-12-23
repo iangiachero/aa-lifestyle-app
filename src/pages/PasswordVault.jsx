@@ -83,7 +83,7 @@ function VaultContent() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const { data: entries = [], isLoading } = useQuery({
+  const { data: entries = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['password_vault', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
@@ -92,7 +92,8 @@ function VaultContent() {
         .select('*')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false });
-      if (error) return [];
+      // Thrown, not []: offline, the page said "Your vault is empty".
+      if (error) throw error;
       return data || [];
     },
     enabled: !!user?.id,
@@ -114,19 +115,29 @@ function VaultContent() {
   }, [decryptedPasswords, user?.id]);
 
   const handleCopy = useCallback(async (entry) => {
-    let plain = decryptedPasswords[entry.id];
-    if (!plain) {
-      plain = await decryptPassword(entry.encrypted_password, { key: getVaultKey(), userId: user.id });
-      setDecryptedPasswords((prev) => ({ ...prev, [entry.id]: plain }));
+    const text = Promise.resolve(decryptedPasswords[entry.id]
+      || decryptPassword(entry.encrypted_password, { key: getVaultKey(), userId: user.id }))
+      .then((plain) => { if (!plain) throw new Error('unreadable'); return plain; });
+    try {
+      // iOS only lets a tap write to the clipboard if the write starts right
+      // away, so it is handed the promise instead of waiting to decrypt first.
+      if (window.ClipboardItem) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': text.then((plain) => new Blob([plain], { type: 'text/plain' })),
+        })]);
+      } else {
+        await navigator.clipboard.writeText(await text);
+      }
+      setCopiedId(entry.id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      window.alert('Could not copy the password. Tap the eye to show it instead.');
     }
-    await navigator.clipboard.writeText(plain);
-    setCopiedId(entry.id);
-    setTimeout(() => setCopiedId(null), 2000);
   }, [decryptedPasswords, user?.id]);
 
   const openAdd = () => {
     setEditingEntry(null);
-    setFormData(EMPTY_FORM);
+    setFormData({ ...EMPTY_FORM, category: activeCategory === 'all' ? EMPTY_FORM.category : activeCategory });
     setShowFormPassword(false);
     setShowDeleteConfirm(false);
     setShowModal(true);
@@ -174,19 +185,21 @@ function VaultContent() {
         updated_at: new Date().toISOString(),
       };
 
-      if (editingEntry) {
-        await supabase
+      const { error } = editingEntry
+        ? await supabase
           .from('password_vault')
           .update(payload)
           .eq('id', editingEntry.id)
-          .eq('user_id', user.id);
-        setDecryptedPasswords((prev) => ({ ...prev, [editingEntry.id]: formData.password }));
-      } else {
-        await supabase.from('password_vault').insert({ ...payload, user_id: user.id });
-      }
+          .eq('user_id', user.id)
+        : await supabase.from('password_vault').insert({ ...payload, user_id: user.id });
+      if (error) throw error;
+      if (editingEntry) setDecryptedPasswords((prev) => ({ ...prev, [editingEntry.id]: formData.password }));
 
       queryClient.invalidateQueries({ queryKey: ['password_vault', user?.id] });
       closeModal();
+    } catch {
+      // The sheet stays open: closing it lost a password the user thought was safe.
+      window.alert('Could not save. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -196,11 +209,15 @@ function VaultContent() {
     if (!editingEntry) return;
     setLoading(true);
     try {
-      await supabase
+      const { error } = await supabase
         .from('password_vault')
         .delete()
         .eq('id', editingEntry.id)
         .eq('user_id', user.id);
+      if (error) {
+        window.alert('Could not delete. Please check your connection and try again.');
+        return;
+      }
       setDecryptedPasswords((prev) => {
         const next = { ...prev };
         delete next[editingEntry.id];
@@ -255,6 +272,8 @@ function VaultContent() {
         <div className="relative">
           <input
             type="text"
+            autoCapitalize="none"
+            autoCorrect="off"
             placeholder="Search by site or username..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -284,6 +303,11 @@ function VaultContent() {
             {[1, 2, 3].map((i) => (
               <div key={i} className="h-20 bg-[color:var(--app-bg)] rounded-2xl animate-pulse border border-[rgba(201,169,98,0.1)]" />
             ))}
+          </div>
+        ) : isError ? (
+          <div className="flex flex-col items-center gap-4 py-20 text-center">
+            <p className="text-sm font-light text-[color:var(--app-text-2)]">Couldn&rsquo;t load your passwords.</p>
+            <button onClick={() => refetch()} className="px-5 py-2.5 rounded-xl bg-[#C9A962] text-[#000000] text-sm font-light">Retry</button>
           </div>
         ) : filteredEntries.length === 0 ? (
           <motion.div
@@ -451,6 +475,10 @@ function VaultContent() {
                     value={formData.username}
                     onChange={(e) => setFormData({ ...formData, username: e.target.value })}
                     autoComplete="off"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none text-sm"
                   />
                 </div>
@@ -464,6 +492,10 @@ function VaultContent() {
                       value={formData.password}
                       onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                       autoComplete="new-password"
+                      // When shown it is a plain text field, and iOS would "correct" it.
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       className="w-full px-4 py-3 pr-12 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none text-sm font-mono"
                     />
                     <button
@@ -604,6 +636,9 @@ function VaultContent() {
             onChanged={(newHash) => {
               setCurrentPinHash(newHash);
               setShowChangePinModal(false);
+              // Every entry was just rewritten with the new key; the copies on
+              // screen can't be opened with it.
+              queryClient.invalidateQueries({ queryKey: ['password_vault', user?.id] });
             }}
           />
         )}

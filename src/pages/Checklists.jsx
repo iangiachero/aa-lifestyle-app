@@ -2,7 +2,7 @@
 import { useNavigate } from 'react-router-dom';
 import {
   ListChecks, Circle, CheckCircle2, ChevronDown, ChevronRight, Plus,
-  CreditCard as Edit2, Trash2, X, ChevronLeft,
+  Pencil, Trash2, X, ChevronLeft,
   Plane, Car, Building2, Waves, Tent, Briefcase,
   Heart, Cake, UtensilsCrossed, Gift,
   Home, Package, ShoppingCart, Wrench,
@@ -314,7 +314,7 @@ function ChecklistModal({
                   </>
                 ) : (
                   <>
-                    <button onClick={() => setRenaming(true)} className="p-1.5 text-[color:var(--app-gold)] opacity-70 hover:opacity-100" aria-label="Rename checklist"><Edit2 className="w-4 h-4" strokeWidth={1.5} /></button>
+                    <button onClick={() => setRenaming(true)} className="p-1.5 text-[color:var(--app-gold)] opacity-70 hover:opacity-100" aria-label="Rename checklist"><Pencil className="w-4 h-4" strokeWidth={1.5} /></button>
                     <button onClick={() => setConfirmDelete(true)} className="p-1.5 text-red-400 opacity-70 hover:opacity-100" aria-label="Delete checklist"><Trash2 className="w-4 h-4" strokeWidth={1.5} /></button>
                   </>
                 ))}
@@ -362,7 +362,7 @@ function ChecklistModal({
                       <span className={`text-sm font-light flex-1 ${isChecked ? 'line-through text-[color:var(--app-text-3)]' : 'text-[color:var(--app-text)]'}`}>{item}</span>
                       {isPersonal && (
                         <>
-                          <button onClick={() => { setEditingItem(itemKey); setEditText(item); }} className="p-1 text-[color:var(--app-gold)] opacity-60 hover:opacity-100"><Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} /></button>
+                          <button onClick={() => { setEditingItem(itemKey); setEditText(item); }} className="p-1 text-[color:var(--app-gold)] opacity-60 hover:opacity-100"><Pencil className="w-3.5 h-3.5" strokeWidth={1.5} /></button>
                           <button onClick={() => onDeleteTemplateItem(checklist.id, idx)} className="p-1 text-red-400 opacity-60 hover:opacity-100"><Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} /></button>
                         </>
                       )}
@@ -397,7 +397,7 @@ function ChecklistModal({
                               : <Circle className="w-5 h-5 text-[color:var(--app-gold)]" strokeWidth={1.5} />}
                           </button>
                           <span className={`text-sm font-light flex-1 ${isChecked ? 'line-through text-[color:var(--app-text-3)]' : 'text-[color:var(--app-text)]'}`}>{item}</span>
-                          <button onClick={() => { setEditingItem(itemKey); setEditText(item); }} className="p-1 text-[color:var(--app-gold)] opacity-60 hover:opacity-100"><Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} /></button>
+                          <button onClick={() => { setEditingItem(itemKey); setEditText(item); }} className="p-1 text-[color:var(--app-gold)] opacity-60 hover:opacity-100"><Pencil className="w-3.5 h-3.5" strokeWidth={1.5} /></button>
                           <button onClick={() => onDeleteCustomItem(checklist.id, idx)} className="p-1 text-red-400 opacity-60 hover:opacity-100"><Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} /></button>
                         </div>
                       )}
@@ -586,6 +586,7 @@ export default function Checklists() {
       if (error) throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['checklistProgress'] }),
+    onError: () => showNotification('Could not save the tick'),
   });
 
   const addCustomItemMutation = useMutation({
@@ -594,10 +595,13 @@ export default function Checklists() {
       const existing = (customItemsData || {})[checklistId] || [];
       const { error } = await supabase
         .from('checklist_custom_items')
-        .insert({ user_id: user.id, checklist_id: checklistId, text, sort_order: existing.length });
+        // After the last one, not at the count: once an item had been deleted the
+        // count repeated a position, and the ticks (kept by position) got mixed up.
+        .insert({ user_id: user.id, checklist_id: checklistId, text, sort_order: Math.max(-1, ...existing.map((i) => i.sort_order || 0)) + 1 });
       if (error) throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['checklistCustomItems'] }),
+    onError: () => showNotification('Could not add the item'),
   });
 
   const updateCustomItemMutation = useMutation({
@@ -606,6 +610,7 @@ export default function Checklists() {
       if (error) throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['checklistCustomItems'] }),
+    onError: () => showNotification('Could not save changes'),
   });
 
   const deleteCustomItemMutation = useMutation({
@@ -632,6 +637,7 @@ export default function Checklists() {
       queryClient.invalidateQueries({ queryKey: ['userChecklists'] });
       showNotification('Checklist created');
     },
+    // The sheet is still open here, with everything the user typed.
     onError: (e) => showNotification(e?.message?.includes('duplicate') ? 'A checklist with that name already exists' : 'Could not create checklist'),
   });
 
@@ -774,9 +780,24 @@ export default function Checklists() {
     const items = (customItemsData || {})[checklistId] || [];
     const item = items[idx];
     if (!item) return;
-    deleteCustomItemMutation.mutate(item.id);
-    showNotification('Item deleted');
-  }, [customItemsData, deleteCustomItemMutation]);
+    deleteCustomItemMutation.mutate(item.id, {
+      onSuccess: () => {
+        // Same as handleDeleteTemplateItem: ticks are kept by position, so without
+        // this shift the item after the deleted one inherited its tick.
+        const keyOf = (i) => `${checklistId}-custom-${i}`;
+        const last = items.length - 1;
+        const shifted = {};
+        for (let i = idx; i < last; i++) shifted[keyOf(i)] = checkedItems[keyOf(i + 1)] || false;
+        shifted[keyOf(last)] = false;
+        setCheckedItems((prev) => ({ ...prev, ...shifted }));
+        Object.entries(shifted).forEach(([key, checked]) => {
+          if (checked !== !!checkedItems[key]) upsertProgressMutation.mutate({ key, checked });
+        });
+        showNotification('Item deleted');
+      },
+      onError: () => showNotification('Could not delete the item'),
+    });
+  }, [customItemsData, deleteCustomItemMutation, checkedItems, upsertProgressMutation]);
 
   const getStats = (checklist) => {
     const items = checklist.items || [];
@@ -811,18 +832,27 @@ export default function Checklists() {
 
   const handleCreateChecklist = () => {
     if (!newChecklistName.trim()) { showNotification('Please enter a name'); return; }
-    if (newChecklistItems.length === 0) { showNotification('Please add at least one item'); return; }
+    // Count what is still in the field: people type the last item and press Create.
+    const typed = newChecklistItemInput.trim();
+    const items = !typed || newChecklistItems.some(i => i.toLowerCase() === typed.toLowerCase())
+      ? newChecklistItems
+      : [...newChecklistItems, typed];
+    if (items.length === 0) { showNotification('Please add at least one item'); return; }
     createChecklistMutation.mutate({
       name: newChecklistName.trim(),
-      items: newChecklistItems,
+      items,
       color_tag: newChecklistColor,
       category: newChecklistCategory,
       image_url: newChecklistImage || null,   // null → the app's default artwork
+    }, {
+      // Closed only once saved: a name already in use used to lose the whole list.
+      onSuccess: () => {
+        closeAddChecklist();
+        setNewChecklistColor('#6B7280');
+        setNewChecklistCategory('Productivity');
+        setActiveCategory('Mine');
+      },
     });
-    closeAddChecklist();
-    setNewChecklistColor('#6B7280');
-    setNewChecklistCategory('Productivity');
-    setActiveCategory('Mine');
   };
 
   const CATEGORY_ORDER = ['Travel', 'Events', 'Home', 'Wellness', 'Productivity', 'Safety'];
@@ -1099,8 +1129,8 @@ export default function Checklists() {
                   </div>
                 </div>
               )}
-              <button onClick={handleCreateChecklist} className="w-full py-3 bg-gradient-to-r from-[#D4B978] to-[#C9A962] text-[#000000] rounded-xl font-light">
-                Create Checklist
+              <button onClick={handleCreateChecklist} disabled={uploadingImage || createChecklistMutation.isPending} className="w-full py-3 bg-gradient-to-r from-[#D4B978] to-[#C9A962] text-[#000000] rounded-xl font-light disabled:opacity-50">
+                {uploadingImage ? 'Uploading photo...' : createChecklistMutation.isPending ? 'Saving...' : 'Create Checklist'}
               </button>
             </div>
           </div>

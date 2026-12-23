@@ -1,11 +1,12 @@
 ﻿import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle2, Circle, Target, CreditCard as Edit2, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Circle, Target, Pencil as Edit2, Trash2, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useQueryClient } from '@tanstack/react-query';
-import { isToday, parseISO, format } from 'date-fns';
+import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
+import { useToday } from '../../hooks/useToday';
 import DatePicker from '../ui/DatePicker';
 import CustomSelect from '../ui/CustomSelect';
 import ColorPicker from '../ui/ColorPicker';
@@ -19,16 +20,17 @@ export default function TodayTasks({ tasks }) {
   const [loading, setLoading] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [tickedHere, setTickedHere] = useState([]);
+  const today = useToday();
 
+  // due_date and today are both yyyy-MM-dd, so they compare as text.
   const sortedTasks = useMemo(() => {
     const relevantTasks = tasks?.filter(t => {
-      if (t.completed) return true;
-      if (!t.due_date) return true;
-      try {
-        return isToday(parseISO(t.due_date));
-      } catch {
-        return false;
-      }
+      // Done tasks stay for the day they were due, plus the ones just ticked here
+      // (struck through, so a wrong tap can be undone). Keeping them all filled
+      // this card with every task ever completed.
+      if (t.completed) return t.due_date === today || tickedHere.includes(t.id);
+      return !t.due_date || t.due_date <= today;
     }) || [];
     return [...relevantTasks].sort((a, b) => {
       if (a.completed && !b.completed) return 1;
@@ -36,12 +38,13 @@ export default function TodayTasks({ tasks }) {
       if (a.due_date && !b.due_date) return -1;
       if (!a.due_date && b.due_date) return 1;
       const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 };
-      return (priorityOrder[a.priority] || 2) - (priorityOrder[b.priority] || 2);
+      return (priorityOrder[a.priority] ?? 2) - (priorityOrder[b.priority] ?? 2);
     });
-  }, [tasks]);
+  }, [tasks, today, tickedHere]);
 
   const toggleTask = async (task) => {
     const newCompleted = !task.completed;
+    setTickedHere((ids) => [...ids, task.id]);
     await supabase
       .from('tasks')
       .update({ completed: newCompleted })
@@ -66,7 +69,7 @@ export default function TodayTasks({ tasks }) {
     if (!taskData.title?.trim()) return;
     setLoading(true);
     try {
-      await supabase
+      const { error } = await supabase
         .from('tasks')
         .update({
           title: taskData.title,
@@ -77,6 +80,10 @@ export default function TodayTasks({ tasks }) {
         })
         .eq('id', editingTask.id)
         .eq('user_id', user.id);
+      if (error) {
+        alert('Could not save the task. Please check your connection and try again.');
+        return;
+      }
       queryClient.invalidateQueries({ queryKey: ['tasks', user?.id] });
       setEditingTask(null);
       setTaskData({});
@@ -140,6 +147,9 @@ export default function TodayTasks({ tasks }) {
               >
                 {task.title}
               </span>
+              {task.due_date && task.due_date < today && !task.completed && (
+                <span className="flex-shrink-0 text-[10px] px-1.5 py-0.5 rounded-full text-red-400" style={{ backgroundColor: 'rgba(239,68,68,0.12)' }}>Overdue</span>
+              )}
               {!task.due_date && !task.completed && (
                 <span className="flex-shrink-0 text-[10px] px-1.5 py-0.5 rounded-full" style={{ backgroundColor: 'rgba(201,169,98,0.12)', color: 'var(--app-gold)' }}>Ongoing</span>
               )}
@@ -177,7 +187,9 @@ export default function TodayTasks({ tasks }) {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 className="fixed inset-0 bg-black/60 z-[100]"
-                onClick={() => setDeleteTarget(null)}
+                // React events bubble through portals: unstopped, this tap also
+                // reaches the Home card behind and opens the Tasks page.
+                onClick={(e) => { e.stopPropagation(); setDeleteTarget(null); }}
               />
               <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -228,7 +240,7 @@ export default function TodayTasks({ tasks }) {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 className="fixed inset-0 bg-black/60 z-[100]"
-                onClick={() => setEditingTask(null)}
+                onClick={(e) => { e.stopPropagation(); setEditingTask(null); }}
               />
               <motion.div
                 initial={{ y: '100%' }}
@@ -268,7 +280,8 @@ export default function TodayTasks({ tasks }) {
                           value={taskData.title || ''}
                           onChange={(e) => setTaskData({ ...taskData, title: e.target.value })}
                           className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none"
-                          autoFocus
+                          enterKeyHint="done"
+                          onKeyDown={(e) => { if (e.key === 'Enter' && !loading) handleSaveTask(); }}
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-3">

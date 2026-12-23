@@ -88,11 +88,13 @@ export default function Lifestyle() {
     if (!user) return;
     setLoading(true);
     try {
-      const { data: existingModules } = await supabase
+      const { data: existingModules, error } = await supabase
         .from('lifestyle_modules')
         .select('*')
         .eq('user_id', user.id)
         .order('sort_order');
+      // A failed read is not an empty account: don't create the starter set again.
+      if (error) return;
 
       let mods = existingModules || [];
 
@@ -156,7 +158,9 @@ export default function Lifestyle() {
   const handleDeleteRoutine = async (routineId) => {
     const routine = selectedModule?.routines?.find(r => r.id === routineId);
     if (!routine || routine.is_curated) return;
-    await supabase.from('lifestyle_routines').delete().eq('id', routineId).eq('is_curated', false);
+    if (!window.confirm(`Delete "${routine.name}"?`)) return;
+    const { error } = await supabase.from('lifestyle_routines').delete().eq('id', routineId).eq('is_curated', false);
+    if (error) { window.alert('Could not delete the routine. Please check your connection and try again.'); return; }
     setModules(prev => prev.map(mod => {
       if (mod.id !== selectedModuleId) return mod;
       return { ...mod, routines: mod.routines.filter(r => r.id !== routineId) };
@@ -164,7 +168,9 @@ export default function Lifestyle() {
   };
 
   const handleDeleteStep = async (routineId, stepId) => {
-    await supabase.from('lifestyle_steps').delete().eq('id', stepId);
+    if (!window.confirm('Delete this step?')) return;
+    const { error } = await supabase.from('lifestyle_steps').delete().eq('id', stepId);
+    if (error) { window.alert('Could not delete the step. Please check your connection and try again.'); return; }
     setModules(prev => prev.map(mod => {
       if (mod.id !== selectedModuleId) return mod;
       return {
@@ -195,7 +201,8 @@ export default function Lifestyle() {
     if (!deletingModule) return;
     setDeleteInProgress(true);
     try {
-      await supabase.from('lifestyle_modules').delete().eq('id', deletingModule.id);
+      const { error } = await supabase.from('lifestyle_modules').delete().eq('id', deletingModule.id);
+      if (error) { window.alert('Could not delete the category. Please check your connection and try again.'); return; }
       setModules(prev => prev.filter(m => m.id !== deletingModule.id));
       if (selectedModuleId === deletingModule.id) setSelectedModuleId(null);
       setDeletingModule(null);
@@ -381,9 +388,11 @@ export default function Lifestyle() {
                               {!routine.is_curated && (
                                 <button
                                   onClick={() => handleDeleteStep(routine.id, step.id)}
-                                  className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-[color:var(--app-text-3)] hover:text-red-400"
+                                  // Always visible: a phone has no hover to reveal it.
+                                  className="flex-shrink-0 p-1 opacity-60 hover:opacity-100 transition-opacity text-red-400"
+                                  aria-label="Delete step"
                                 >
-                                  <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                                 </button>
                               )}
                             </div>

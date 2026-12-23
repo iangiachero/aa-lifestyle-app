@@ -35,6 +35,16 @@ function addDays(iso, days) {
 }
 
 /**
+ * Same idea for the start date: a multi-day event keeps its length and a
+ * one-day event stays on one day, whichever way the date moves.
+ */
+export function withStartDate(event, newDate) {
+  if (!newDate) return event;
+  const days = event.date && event.end_date ? Math.max(0, dayDiff(event.date, event.end_date)) : 0;
+  return { ...event, date: newDate, end_date: days ? addDays(newDate, days) : '' };
+}
+
+/**
  * Returns the event with `start_time` set to `newStart` and `end_time` moved
  * to keep the previous duration (one hour if there was no usable one).
  *

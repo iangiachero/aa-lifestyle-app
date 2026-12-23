@@ -5,8 +5,8 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useModal } from '../context/ModalContext';
-import { format, startOfWeek, addDays } from 'date-fns';
-import { Utensils, Plus, Calendar, Clock, Pencil, Trash2, X, Coffee, UtensilsCrossed, Moon, Apple, Flame, Search, SlidersHorizontal, ChevronLeft, ChevronDown, Users, ShoppingCart, Camera } from 'lucide-react';
+import { format, startOfDay, startOfWeek, addDays } from 'date-fns';
+import { Plus, Calendar, Clock, Pencil, Trash2, X, Flame, Search, SlidersHorizontal, ChevronLeft, ChevronDown, Users, ShoppingCart, Camera } from 'lucide-react';
 import { CURATED_RECIPES, RECIPE_CATEGORIES } from '../data/curatedRecipes';
 import CustomSelect from '../components/ui/CustomSelect';
 import { getIconifyIconUrl } from '../services/iconifyService';
@@ -15,7 +15,6 @@ import { useDebounce } from '../hooks/useDebounce';
 
 const WEEK_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack'];
-const MEAL_ICONS = { breakfast: Coffee, lunch: UtensilsCrossed, dinner: Moon, snack: Apple };
 const RECIPE_CATEGORY_ICONS = {
   'Breakfast':     'mdi:food-croissant',
   'Lunch':         'mdi:food',
@@ -90,25 +89,35 @@ export default function MealPlanning() {
   const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
 
   /* ── Weekly auto-reset ──
-     The plan starts fresh each week: on open, remove only meals created
-     before the current week began. This is derived from the row's own
-     created_at (not localStorage), so it can't wipe the current week's
-     plan and behaves the same across devices and PWA storage evictions.
+     The plan starts fresh each week: on open, remove only meals meant for
+     a week that is over. A meal is for the first such day on or after the
+     day it was written: Monday's breakfast entered on Sunday is tomorrow's,
+     and going by created_at alone wiped everything planned over the weekend.
+     This is derived from the row's own dates (not localStorage), so it
+     behaves the same across devices and PWA storage evictions.
      The old localStorage-based daily reset deleted the current day's
      planned meals every morning — that was data loss, not a reset. */
   useEffect(() => {
-    const weekStartISO = weekStart.toISOString();
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    const removePastMeals = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
-      supabase
+      const { data: older, error } = await supabase
         .from('meals')
-        .delete()
+        .select('*')
         .eq('user_id', user.id)
-        .lt('created_at', weekStartISO)
-        .then(({ error }) => {
-          if (!error) queryClient.invalidateQueries({ queryKey: ['meals'] });
-        });
-    });
+        .lt('created_at', weekStart.toISOString());
+      if (error) return;
+      const past = older.filter((meal) => {
+        const edited = new Date(meal.updated_at || meal.created_at);
+        const written = edited < weekStart ? edited : new Date(meal.created_at);
+        const daysAhead = (WEEK_DAYS.indexOf(meal.day) - ((written.getDay() + 6) % 7) + 7) % 7;
+        return addDays(startOfDay(written), daysAhead) < weekStart;
+      });
+      if (!past.length) return;
+      const { error: deleteError } = await supabase.from('meals').delete().in('id', past.map((m) => m.id));
+      if (!deleteError) queryClient.invalidateQueries({ queryKey: ['meals'] });
+    };
+    removePastMeals();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -178,6 +187,7 @@ export default function MealPlanning() {
       closeDrawer();
       showNotification(wasEditing ? 'Meal updated' : 'Meal added');
     },
+    onError: () => alert('Could not save the meal. Please check your connection and try again.'),
   });
 
   const deleteMutation = useMutation({
@@ -190,6 +200,7 @@ export default function MealPlanning() {
       queryClient.invalidateQueries({ queryKey: ['meals'] });
       showNotification('Meal removed');
     },
+    onError: () => alert('Could not remove the meal. Please check your connection and try again.'),
   });
 
   /* ── Mutations: custom recipes ── */
@@ -225,6 +236,7 @@ export default function MealPlanning() {
       setEditingRecipe(null);
       showNotification('Recipe saved');
     },
+    onError: () => alert('Could not save the recipe. Please check your connection and try again.'),
   });
 
   const deleteRecipeMutation = useMutation({
@@ -237,6 +249,7 @@ export default function MealPlanning() {
       queryClient.invalidateQueries({ queryKey: ['custom_recipes'] });
       showNotification('Recipe removed');
     },
+    onError: () => alert('Could not remove the recipe. Please check your connection and try again.'),
   });
 
   const updateRecipeMutation = useMutation({
@@ -258,6 +271,7 @@ export default function MealPlanning() {
       setEditingRecipe(null);
       showNotification('Recipe updated');
     },
+    onError: () => alert('Could not save the recipe. Please check your connection and try again.'),
   });
 
   /* ── Helpers ── */
@@ -324,7 +338,8 @@ export default function MealPlanning() {
       const { data: { publicUrl } } = supabase.storage.from('public_user_pfp').getPublicUrl(path);
       setRecipeForm(prev => ({ ...prev, image_url: publicUrl }));
     } catch (err) {
-      setNotification({ message: 'Photo upload failed — recipe will be saved without image.', type: 'error' });
+      // Plain text only: an object here is rendered as is and crashed the screen.
+      alert('The photo could not be uploaded. The recipe will be saved without it.');
       // Keep local preview so user sees their selection, but clear the URL so save works without it
       setRecipeForm(prev => ({ ...prev, image_url: '' }));
     } finally {
@@ -369,7 +384,7 @@ export default function MealPlanning() {
   }, [recipeForm, editingRecipe, saveRecipeMutation, updateRecipeMutation]);
 
   const handleAddRecipeToMealPlan = useCallback((recipe) => {
-    const categoryMap = { Breakfast: 'breakfast', Lunch: 'lunch', Dinner: 'dinner', Snacks: 'snack' };
+    const categoryMap = { Breakfast: 'breakfast', Lunch: 'lunch', Dinner: 'dinner', Snacks: 'snack', Desserts: 'snack', Drinks: 'snack' };
     setFormData({
       name: recipe.title,
       time: '',
@@ -377,7 +392,8 @@ export default function MealPlanning() {
       ingredients: Array.isArray(recipe.ingredients) ? recipe.ingredients.join('\n') : '',
     });
     setEditingMeal(null);
-    setSelectedCategory(categoryMap[recipe.category] || 'breakfast');
+    // "Comfort Food", "Quick & Easy"...: dinner fits better than breakfast.
+    setSelectedCategory(categoryMap[recipe.category] || 'dinner');
     setSelectedDay(todayDayName());
     setShowAddMeal(true);
   }, []);
@@ -390,6 +406,8 @@ export default function MealPlanning() {
       }));
       const { error } = await supabase.from('grocery_items').insert(rows);
       if (error) throw error;
+      // Dropped, not invalidated: Grocery doesn't refetch on open while it has a list.
+      queryClient.removeQueries({ queryKey: ['groceryItems'] });
       showNotification('Ingredients added to Grocery');
     } catch {
       showNotification('Failed to add ingredients');
@@ -406,6 +424,8 @@ export default function MealPlanning() {
       }));
       const { error } = await supabase.from('grocery_items').insert(rows);
       if (error) throw error;
+      // Dropped, not invalidated: Grocery doesn't refetch on open while it has a list.
+      queryClient.removeQueries({ queryKey: ['groceryItems'] });
       showNotification('Ingredients added to Grocery');
     } catch {
       showNotification('Failed to add ingredients');
@@ -415,11 +435,16 @@ export default function MealPlanning() {
   /* ── Derived data ── */
   const currentDay = todayDayName();
 
-  const getMealsForDayAndCategory = (day, category) =>
-    meals.filter(m => m.day === day && m.category === category);
+  // One row per planned meal, or an empty one to fill. Only the first meal of a
+  // slot was shown, so a second breakfast added from Recipes was never seen.
+  const getSlots = (day) => MEAL_TYPES.flatMap((type) => {
+    const planned = meals.filter(m => m.day === day && m.category === type).reverse();
+    return planned.length ? planned.map((meal) => ({ type, meal })) : [{ type, meal: null }];
+  });
 
-  const getMealForDayAndCategory = (day, category) =>
-    meals.find(m => m.day === day && m.category === category);
+  const removeMeal = (meal) => {
+    if (window.confirm(`Remove "${meal.name}" from your plan?`)) deleteMutation.mutate(meal.id);
+  };
 
   const filteredRecipes = useMemo(() => {
     const normalizedCustomRecipes = customRecipes.map(r => ({ ...r, is_custom: true }));
@@ -480,11 +505,9 @@ export default function MealPlanning() {
               <div className="h-[1px] w-16 bg-[#e2ba8b]/40" />
             </div>
             <div className="space-y-3">
-              {MEAL_TYPES.map(type => {
-                const meal = getMealForDayAndCategory(currentDay, type);
-                const MealIcon = MEAL_ICONS[type] || Utensils;
+              {getSlots(currentDay).map(({ type, meal }) => {
                 return (
-                  <div key={type} className="card-luxury p-0 overflow-hidden">
+                  <div key={meal?.id || type} className="card-luxury p-0 overflow-hidden">
                     <div className="flex items-stretch">
                       <div className="flex-shrink-0 w-[clamp(100px,28vw,130px)] overflow-hidden">
                         <img src={getWeeklyMealImage(currentDay, type)} alt={type} className="w-full h-full object-cover" loading="lazy" />
@@ -511,7 +534,7 @@ export default function MealPlanning() {
                               <button onClick={() => openEdit(meal)} className="p-2 rounded-lg hover:bg-[#e2ba8b]/10 transition-colors">
                                 <Pencil className="w-4 h-4 text-[color:var(--app-gold-light)]" strokeWidth={1.5} />
                               </button>
-                              <button onClick={() => deleteMutation.mutate(meal.id)} className="p-2 rounded-lg hover:bg-red-500/10 transition-colors">
+                              <button onClick={() => removeMeal(meal)} className="p-2 rounded-lg hover:bg-red-500/10 transition-colors">
                                 <Trash2 className="w-4 h-4 text-red-400" strokeWidth={1.5} />
                               </button>
                             </>
@@ -547,10 +570,9 @@ export default function MealPlanning() {
                   <div key={day} className="card-luxury p-5">
                     <div className="font-light text-[color:var(--app-gold-light)] mb-4 capitalize">{day} • {format(dayDate, 'MMM d')}</div>
                     <div className="space-y-3">
-                      {MEAL_TYPES.map(type => {
-                        const meal = getMealForDayAndCategory(day, type);
+                      {getSlots(day).map(({ type, meal }) => {
                         return (
-                          <div key={type} className="flex items-center gap-3 text-sm py-2 border-b border-[#e2ba8b]/5 last:border-0">
+                          <div key={meal?.id || type} className="flex items-center gap-3 text-sm py-2 border-b border-[#e2ba8b]/5 last:border-0">
                             <div className="flex-shrink-0 w-[clamp(80px,22vw,110px)] h-[clamp(50px,14vw,70px)] rounded-lg overflow-hidden">
                               <img src={getWeeklyMealImage(day, type)} alt={type} className="w-full h-full object-cover" loading="lazy" />
                             </div>
@@ -566,7 +588,7 @@ export default function MealPlanning() {
                                 <button onClick={() => openEdit(meal)} className="p-1.5 rounded-lg hover:bg-[#e2ba8b]/10 transition-colors">
                                   <Pencil className="w-3.5 h-3.5 text-[color:var(--app-gold-light)]" strokeWidth={1.5} />
                                 </button>
-                                <button onClick={() => deleteMutation.mutate(meal.id)} className="p-1.5 rounded-lg hover:bg-red-500/10 transition-colors">
+                                <button onClick={() => removeMeal(meal)} className="p-1.5 rounded-lg hover:bg-red-500/10 transition-colors">
                                   <Trash2 className="w-3.5 h-3.5 text-red-400" strokeWidth={1.5} />
                                 </button>
                               </div>
@@ -635,7 +657,7 @@ export default function MealPlanning() {
                   <RecipeCard key={recipe.id} recipe={recipe}
                     onAddToMealPlan={handleAddRecipeToMealPlan}
                     onAddToGrocery={handleAddRecipeToGrocery}
-                    onDelete={recipe.is_custom ? () => deleteRecipeMutation.mutate(recipe.id) : undefined}
+                    onDelete={recipe.is_custom ? () => window.confirm(`Delete the recipe "${recipe.title}"?`) && deleteRecipeMutation.mutate(recipe.id) : undefined}
                     onEdit={recipe.is_custom ? () => openEditRecipe(recipe) : undefined}
                     difficultyColors={DIFFICULTY_COLORS} />
                 ))
@@ -880,9 +902,9 @@ export default function MealPlanning() {
                 <div className="pt-2">
                   <button
                     onClick={handleSaveRecipe}
-                    disabled={!recipeForm.title.trim() || saveRecipeMutation.isPending || updateRecipeMutation.isPending}
+                    disabled={!recipeForm.title.trim() || uploadingRecipeImage || saveRecipeMutation.isPending || updateRecipeMutation.isPending}
                     className="w-full px-6 py-3 rounded-xl bg-gradient-to-br from-[#e2ba8b] to-[#C9A962] text-white font-light shadow-lg hover:shadow-xl transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">
-                    {(saveRecipeMutation.isPending || updateRecipeMutation.isPending) ? 'Saving...' : editingRecipe ? 'Update Recipe' : 'Save Recipe'}
+                    {uploadingRecipeImage ? 'Uploading photo...' : (saveRecipeMutation.isPending || updateRecipeMutation.isPending) ? 'Saving...' : editingRecipe ? 'Update Recipe' : 'Save Recipe'}
                   </button>
                 </div>
               </div>

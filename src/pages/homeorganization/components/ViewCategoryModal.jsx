@@ -14,9 +14,14 @@ function QuickAddModal({ sectionId, onClose, onAdd }) {
     const trimmed = title.trim();
     if (!trimmed) return;
     setSaving(true);
-    await onAdd({ title: trimmed, color_tag: '#6B7280', section: sectionId });
-    setSaving(false);
-    setTitle('');
+    try {
+      await onAdd({ title: trimmed, color_tag: '#6B7280', section: sectionId });
+      setTitle('');
+    } catch {
+      // The page has already told the user why; the text stays to be corrected.
+    } finally {
+      setSaving(false);
+    }
     // Stay open with the caret in place so a list can be typed in one go.
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   };
@@ -367,6 +372,11 @@ export default function ViewCategoryModal({
                         }}
                       >
                         {task.title}
+                        {/* The items typed under a task in Create Task were saved
+                            but never shown anywhere. */}
+                        {(task.sub_tasks || []).map((item) => (
+                          <span key={item} className="block text-xs mt-1 text-[color:var(--app-text-3)]">• {item}</span>
+                        ))}
                       </span>
 
                       {/* Curated items stay a fixed reference list — only what the
@@ -383,7 +393,7 @@ export default function ViewCategoryModal({
                           </button>
                           <button
                             onClick={(e) => { e.stopPropagation(); onDelete(task); }}
-                            className="flex-shrink-0 text-[color:var(--app-wash-3)] hover:text-red-400 transition-colors"
+                            className="flex-shrink-0 text-red-400 opacity-60 hover:opacity-100 transition-colors"
                             aria-label="Delete item"
                           >
                             <Trash2 className="w-4 h-4" strokeWidth={1.5} />

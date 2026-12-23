@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ShoppingBag,
@@ -22,6 +22,7 @@ import { supabase } from '../lib/supabase';
 import CustomSelect from '../components/ui/CustomSelect';
 import ColorPicker from '../components/ui/ColorPicker';
 import ColorDot from '../components/ui/ColorDot';
+import { useModal } from '../context/ModalContext';
 
 const EMPTY_ITEM = {
   name: '',
@@ -36,6 +37,13 @@ export default function Shopping() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showDialog, setShowDialog] = useState(false);
+  // Hides the bottom nav, which is otherwise drawn over the sheet.
+  const { openModal, closeModal } = useModal();
+  useEffect(() => {
+    if (!showDialog) return undefined;
+    openModal();
+    return closeModal;
+  }, [showDialog, openModal, closeModal]);
   const [collapsedCategories, setCollapsedCategories] = useState({});
   const [newItem, setNewItem] = useState({ ...EMPTY_ITEM });
 

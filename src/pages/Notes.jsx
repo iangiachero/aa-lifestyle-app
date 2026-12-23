@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useModal } from '../context/ModalContext';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, Plus, ArrowLeft, Trash2, Pin, CreditCard as Edit3, ChevronRight, Shield, X, ChevronLeft } from 'lucide-react';
+import { Search, Plus, ArrowLeft, Trash2, Pin, Pencil as Edit3, ChevronRight, Shield, ChevronLeft } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { NotesSkeleton } from '../components/ui/PageSkeleton';
 
@@ -18,17 +18,13 @@ export default function Notes() {
   const [selectedNote, setSelectedNote] = useState(null);
   const [editingNote, setEditingNote] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [showPinModal, setShowPinModal] = useState(false);
 
-  const isModalOpen = showDeleteConfirm || showPinModal;
   useEffect(() => {
-    if (isModalOpen) {
+    if (showDeleteConfirm) {
       openModal();
       return () => closeModal();
     }
-  }, [isModalOpen, openModal, closeModal]);
-  const [pin, setPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
+  }, [showDeleteConfirm, openModal, closeModal]);
 
   const { data: notes = [], isLoading: notesLoading } = useQuery({
     queryKey: ['notes', user?.id],
@@ -72,11 +68,17 @@ export default function Notes() {
     if (!selectedNote) return;
     const updatedData = { ...editingNote, [field]: value };
     setEditingNote(updatedData);
+    // The list reads the cache: without this, leaving right after typing and
+    // opening the note again brought back the old text.
+    queryClient.setQueryData(['notes', user?.id], (old) =>
+      old?.map((n) => (n.id === selectedNote.id ? { ...n, ...updatedData } : n)));
     clearTimeout(window.noteSaveTimeout);
     window.noteSaveTimeout = setTimeout(async () => {
       await supabase
         .from('notes')
-        .update({ [field]: value, updated_at: new Date().toISOString() })
+        // Both fields: the two share this timer, so typing in the body right after
+        // the title used to cancel the title's save.
+        .update({ ...updatedData, updated_at: new Date().toISOString() })
         .eq('id', selectedNote.id)
         .eq('user_id', user.id);
       invalidateNotes();
@@ -108,23 +110,17 @@ export default function Notes() {
     setShowDeleteConfirm(false);
   };
 
-  const handleCreatePin = () => {
-    if (pin.length >= 4 && pin.length <= 6 && pin === confirmPin) {
-      localStorage.setItem('vaultPin', pin);
-      setShowPinModal(false);
-      setPin('');
-      setConfirmPin('');
-      navigate('/vault');
-    }
-  };
-
-  const handlePasswordsVault = () => {
-    const storedPin = localStorage.getItem('vaultPin');
-    if (storedPin) {
-      navigate('/vault');
-    } else {
-      setShowPinModal(true);
-    }
+  // A note opened with + and left empty is discarded rather than piling up in
+  // the list as "Untitled Note".
+  const handleCloseNote = async () => {
+    const { id } = selectedNote;
+    const isEmpty = !editingNote.title?.trim() && !editingNote.content?.trim();
+    setSelectedNote(null);
+    setEditingNote(null);
+    if (!isEmpty) return;
+    clearTimeout(window.noteSaveTimeout);
+    await supabase.from('notes').delete().eq('id', id).eq('user_id', user.id);
+    invalidateNotes();
   };
 
   const filteredNotes = notes
@@ -144,7 +140,7 @@ export default function Notes() {
         <div className="px-6 pt-6 pb-4 border-b-2 border-[rgba(201,169,98,0.25)]">
           <div className="flex items-center justify-between mb-4">
             <button
-              onClick={() => { setSelectedNote(null); setEditingNote(null); }}
+              onClick={handleCloseNote}
               className="w-10 h-10 rounded-full bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] flex items-center justify-center hover:bg-[rgba(201,169,98,0.1)] transition-colors"
             >
               <ArrowLeft className="w-5 h-5 text-[color:var(--app-gold)]" strokeWidth={1.5} />
@@ -233,7 +229,7 @@ export default function Notes() {
 
       {notesLoading ? <NotesSkeleton /> : <div className="page-safe-x pt-4 space-y-4">
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-          <button onClick={handlePasswordsVault} className="w-full bg-[color:var(--app-bg)] rounded-2xl p-4 border border-[rgba(201,169,98,0.3)] hover:border-[#C9A962] transition-all flex items-center gap-3">
+          <button onClick={() => navigate('/vault')} className="w-full bg-[color:var(--app-bg)] rounded-2xl p-4 border border-[rgba(201,169,98,0.3)] hover:border-[#C9A962] transition-all flex items-center gap-3">
             <div className="w-12 h-12 rounded-full bg-[#C9A962] flex items-center justify-center flex-shrink-0">
               <Shield className="w-6 h-6 text-[#000000]" strokeWidth={1.5} />
             </div>
@@ -295,44 +291,6 @@ export default function Notes() {
       <button onClick={handleCreateNote} className="fixed right-6 w-14 h-14 rounded-full bg-[#C9A962] flex items-center justify-center shadow-xl hover:bg-[#D4B574] hover:scale-110 transition-all z-[35]" style={{ bottom: 'calc(7.5rem + env(safe-area-inset-bottom, 0px))' }}>
         <Plus className="w-7 h-7 text-[#000000]" strokeWidth={2} />
       </button>
-
-      {showPinModal && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-6" onClick={() => setShowPinModal(false)}>
-          <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-md bg-[color:var(--app-bg)] rounded-2xl p-6 border-2 border-[rgba(201,169,98,0.3)]" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setShowPinModal(false)} className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full hover:bg-[color:var(--app-bg)] transition-colors">
-              <X className="w-5 h-5 text-[color:var(--app-gold)]" />
-            </button>
-            <div className="text-center mb-6">
-              <div className="w-16 h-16 rounded-full bg-[color:var(--app-bg)] flex items-center justify-center mx-auto mb-4">
-                <Shield className="w-8 h-8 text-[color:var(--app-gold)]" strokeWidth={1.5} />
-              </div>
-              <h3 className="text-xl text-[color:var(--app-gold)] font-light mb-2">Create PIN</h3>
-              <p className="text-sm text-[color:var(--app-text-2)]">Set a 4-6 digit PIN to secure your vault</p>
-            </div>
-            <div className="space-y-4 pb-32">
-              <div>
-                <label className="text-xs text-[color:var(--app-text-2)] uppercase mb-2 block">Create PIN (4-6 digits)</label>
-                <input type="password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="••••\" className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none text-center text-2xl tracking-widest\" maxLength={6} />
-              </div>
-              <div>
-                <label className="text-xs text-[color:var(--app-text-2)] uppercase mb-2 block">Confirm PIN</label>
-                <input type="password" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="••••\" className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none text-center text-2xl tracking-widest\" maxLength={6} />
-              </div>
-              <button onClick={handleCreatePin} disabled={pin.length < 4 || pin !== confirmPin} className="w-full py-3 bg-[#C9A962] rounded-full text-sm text-[#000000] font-medium hover:bg-[#D4B574] transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                Create PIN & Unlock
-              </button>
-              <div className="bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.2)] rounded-xl p-3">
-                <div className="flex gap-2">
-                  <Shield className="w-4 h-4 text-[color:var(--app-gold)] flex-shrink-0 mt-0.5" strokeWidth={1.5} />
-                  <p className="text-xs text-[color:var(--app-text-2)] leading-relaxed">
-                    <span className="text-[color:var(--app-gold)] font-medium">Security Note:</span> Your PIN is required to access your passwords. If you forget it, you'll need to reset the vault.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      )}
     </div>
   );
 }

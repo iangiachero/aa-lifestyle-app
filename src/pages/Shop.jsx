@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import CustomSelect from '../components/ui/CustomSelect';
 import QuickAddTile from '../components/ui/QuickAddTile';
+import { useModal } from '../context/ModalContext';
 
 const SHOP_BLOCKS = [
   { id: 'home',          label: 'Home Essentials',    icon: Home,       image: 'https://yxuiwdhbtphanuzusxks.supabase.co/storage/v1/object/public/shop-icon/ChatGPT%20Image%20Home%20essentials.png' },
@@ -27,6 +28,13 @@ export default function Shop() {
   const queryClient = useQueryClient();
 
   const [showDialog, setShowDialog] = useState(false);
+  // Hides the bottom nav, which is otherwise drawn over the sheet.
+  const { openModal, closeModal } = useModal();
+  useEffect(() => {
+    if (!showDialog) return undefined;
+    openModal();
+    return closeModal;
+  }, [showDialog, openModal, closeModal]);
   const [newItem, setNewItem] = useState(EMPTY_FORM);
   const [editingItem, setEditingItem] = useState(null);
   const [collapsedCategories, setCollapsedCategories] = useState(
@@ -82,7 +90,12 @@ export default function Shop() {
       if (error) throw error;
       return data;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['shopItems'] }),
+    // Shown at once: waiting for the server made ticking an item feel late.
+    onMutate: async ({ id, updates }) => {
+      await queryClient.cancelQueries({ queryKey: ['shopItems'] });
+      queryClient.setQueryData(['shopItems'], (items) => items?.map((i) => (i.id === id ? { ...i, ...updates } : i)));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['shopItems'] }),
   });
 
   const deleteMutation = useMutation({
@@ -129,14 +142,17 @@ export default function Shop() {
 
   const handleAdd = () => {
     if (!newItem.name.trim()) return;
-    if (editingItem) {
-      updateMutation.mutate({ id: editingItem.id, updates: { ...newItem, name: newItem.name.trim() } });
-    } else {
-      insertMutation.mutate({ ...newItem, name: newItem.name.trim() });
-    }
-    setNewItem(EMPTY_FORM);
-    setEditingItem(null);
-    setShowDialog(false);
+    const item = { ...newItem, name: newItem.name.trim(), link: newItem.link.trim() };
+    const callbacks = {
+      onSuccess: () => {
+        // Categories start folded: open this one, or the item seems to be lost.
+        setCollapsedCategories(prev => ({ ...prev, [item.category]: false }));
+        closeDialog();
+      },
+      onError: () => alert('Could not save the item. Please check your connection and try again.'),
+    };
+    if (editingItem) updateMutation.mutate({ id: editingItem.id, updates: item }, callbacks);
+    else insertMutation.mutate(item, callbacks);
   };
 
   const toggleItem = (item) => {
@@ -250,7 +266,8 @@ export default function Shop() {
                                 style={{ backgroundColor: ui.wash2, color: 'var(--app-gold)' }}>High</span>
                             )}
                             {item.link && !item.checked && (
-                              <a href={item.link} target="_blank" rel="noopener noreferrer"
+                              // "amazon.com/..." without https:// opened a page of this app.
+                              <a href={/^https?:\/\//i.test(item.link) ? item.link : `https://${item.link}`} target="_blank" rel="noopener noreferrer"
                                 className="text-xs underline"
                                 style={{ color: 'var(--app-gold)' }}
                                 onClick={e => e.stopPropagation()}>
@@ -328,7 +345,7 @@ export default function Shop() {
 
               <div>
                 <label className="text-xs uppercase mb-2 block" style={{ color: ui.muted }}>Link (Optional)</label>
-                <input type="text" value={newItem.link}
+                <input type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" value={newItem.link}
                   onChange={e => setNewItem({ ...newItem, link: e.target.value })}
                   placeholder="https://..."
                   className="w-full px-4 py-3 rounded-xl focus:outline-none"

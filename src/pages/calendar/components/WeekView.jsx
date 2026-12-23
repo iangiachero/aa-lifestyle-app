@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { format, isToday } from 'date-fns';
 import { Repeat } from 'lucide-react';
-import { UI, isBirthdayOnDate, formatTime, getBirthdayCountdown, calculateAge, getAgeOrdinal } from '../constants';
+import { UI, isBirthdayOnDate, isBirthdayTwin, formatTime, getBirthdayCountdown, calculateAge, getAgeOrdinal } from '../constants';
 
 export default function WeekView({ weekDates, events, tasks, birthdays, onEditEvent, onEventDrop, onDayClick }) {
   const [dragState, setDragState] = useState(null);
@@ -10,7 +10,7 @@ export default function WeekView({ weekDates, events, tasks, birthdays, onEditEv
 
   const getEventsForDate = (date) => {
     const dateStr = format(date, 'yyyy-MM-dd');
-    return events.filter((e) => (e.display_date || e.date) === dateStr && e.category !== 'birthday' && !e.isHoliday);
+    return events.filter((e) => (e.display_date || e.date) === dateStr && !isBirthdayTwin(e, birthdays) && !e.isHoliday);
   };
 
   const getHolidaysForDate = (date) => {

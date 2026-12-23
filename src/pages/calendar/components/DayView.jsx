@@ -1,8 +1,8 @@
 //src/pages/calendar/components/DayView.jsx
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { format, isToday } from 'date-fns';
 import { Calendar, Repeat } from 'lucide-react';
-import { UI, TIME_SLOTS, getBlockStyle, isBirthdayOnDate, formatTime, getBirthdayCountdown, calculateAge, getAgeOrdinal } from '../constants';
+import { UI, TIME_SLOTS, getBlockStyle, isBirthdayOnDate, isBirthdayTwin, formatTime, getBirthdayCountdown, calculateAge, getAgeOrdinal } from '../constants';
 
 const SLOT_HEIGHT = 80;
 
@@ -64,7 +64,11 @@ function computeOverlapLayout(events) {
 
 export default function DayView({ selectedDate, events, tasks, birthdays, onEditEvent, onEventDrop }) {
   const dateStr = format(selectedDate, 'yyyy-MM-dd');
-  const dayEvents = events.filter((e) => (e.display_date || e.date) === dateStr && e.category !== 'birthday');
+  const isOnDay = (e) => (e.display_date || e.date) === dateStr;
+  // Holidays last 00:00-23:59: drawn on the timeline they covered the whole day
+  // and squeezed the real events, so they are listed above it like in week view.
+  const dayEvents = events.filter((e) => isOnDay(e) && !e.isHoliday && !isBirthdayTwin(e, birthdays));
+  const dayHolidays = events.filter((e) => isOnDay(e) && e.isHoliday);
   const overlapLayout = computeOverlapLayout(dayEvents);
   const dayTasks = tasks.filter((t) => t.due_date === dateStr && t.status !== 'completed');
   const dayBirthdays = birthdays.filter((b) => isBirthdayOnDate(b, selectedDate));
@@ -72,6 +76,17 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
   const [dragState, setDragState] = useState(null);
   const [dropTarget, setDropTarget] = useState(null);
   const gridRef = useRef(null);
+
+  // The timeline used to open at midnight, i.e. on five empty hours. Start an
+  // hour before now (today), the first event, or the morning.
+  const scrollRef = useRef(null);
+  useEffect(() => {
+    if (!scrollRef.current) return;
+    const first = Math.min(...dayEvents.map((e) => parseInt(e.start_time, 10)));
+    const hour = isToday(selectedDate) ? new Date().getHours() : Number.isFinite(first) ? first : 8;
+    scrollRef.current.scrollTop = Math.max(0, hour - 1) * SLOT_HEIGHT;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the day changes
+  }, [dateStr]);
 
   const handleDragStart = (e, event) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -121,11 +136,21 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
       className="flex flex-col flex-1 min-h-0 overflow-hidden"
       style={{ background: 'transparent' }}
     >
-      {(dayBirthdays.length > 0 || dayTasks.length > 0) && (
+      {(dayHolidays.length > 0 || dayBirthdays.length > 0 || dayTasks.length > 0) && (
         <div
           className="px-4 py-2 flex flex-col gap-1 flex-shrink-0"
           style={{ borderBottom: `1px solid ${UI.borderSofter}` }}
         >
+          {dayHolidays.map((holiday) => (
+            <div
+              key={holiday.id}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg"
+              style={{ backgroundColor: UI.wash, border: `1px solid ${UI.borderSoft}` }}
+            >
+              <span className="text-xs flex-shrink-0">{holiday.holidayEmoji}</span>
+              <span className="text-xs" style={{ color: 'var(--app-gold)' }}>{holiday.holidayName}</span>
+            </div>
+          ))}
           {dayBirthdays.map((b) => {
             const [birthYear] = b.birth_date.split('-').map(Number);
             const ageOnDay = birthYear ? selectedDate.getFullYear() - birthYear : null;
@@ -161,7 +186,7 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
         </div>
       )}
 
-      <div className="flex overflow-y-auto flex-1 scrollbar-none pb-32">
+      <div ref={scrollRef} className="flex overflow-y-auto flex-1 scrollbar-none pb-32">
         <div className="w-16 flex-shrink-0">
           {TIME_SLOTS.map((slot, index) => (
             <div
@@ -228,7 +253,7 @@ export default function DayView({ selectedDate, events, tasks, birthdays, onEdit
             );
           })()}
 
-          {dayEvents.length === 0 && dayTasks.length === 0 && dayBirthdays.length === 0 && (
+          {dayEvents.length === 0 && dayTasks.length === 0 && dayBirthdays.length === 0 && dayHolidays.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <div className="text-center">
                 <Calendar className="w-10 h-10 mx-auto mb-2 opacity-20" style={{ color: 'var(--app-gold)' }} />

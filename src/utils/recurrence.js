@@ -1,4 +1,4 @@
-import { addDays, addWeeks, addMonths, addYears, format, isAfter, isBefore, isEqual } from 'date-fns';
+import { addDays, addWeeks, addMonths, addYears, differenceInCalendarDays, format, isAfter, isBefore, isEqual } from 'date-fns';
 
 function dateFromStr(str) {
   const [year, month, day] = str.split('-').map(Number);
@@ -16,6 +16,10 @@ function generateInstances(event, rangeStart, rangeEnd) {
   const exceptions = event.recurrence_exceptions || [];
   const endDate = event.recurrence_end_date ? dateFromStr(event.recurrence_end_date) : null;
 
+  // Each repeat lasts as long as the original. With the original's own end date
+  // it ended before it began, and expandMultiDayEvents dropped it.
+  const span = event.end_date ? Math.max(0, differenceInCalendarDays(dateFromStr(event.end_date), baseDate)) : 0;
+
   let current = baseDate;
   let safetyLimit = 0;
   const maxIterations = 1500;
@@ -28,13 +32,15 @@ function generateInstances(event, rangeStart, rangeEnd) {
     if (endDate && isAfter(current, endDate)) break;
     if (isAfter(current, rangeEnd)) break;
 
-    if (!isBefore(current, rangeStart) || isEqual(current, rangeStart)) {
+    // By its last day, so one that began before the range and runs into it counts.
+    if (!isBefore(addDays(current, span), rangeStart)) {
       if (!isExcluded(currentStr, exceptions)) {
         if (isEqual(current, baseDate)) {
         } else {
           instances.push({
             ...event,
             date: currentStr,
+            end_date: span ? format(addDays(current, span), 'yyyy-MM-dd') : null,
             isRecurringInstance: true,
             baseEventId: event.id,
             id: `${event.id}_${currentStr}`,
@@ -43,14 +49,16 @@ function generateInstances(event, rangeStart, rangeEnd) {
       }
     }
 
+    // Always counted from the first date: stepping from the previous one, the
+    // 31st became the 28th in February and stayed there for good.
     if (event.repeat === 'daily') {
-      current = addDays(current, 1);
+      current = addDays(baseDate, safetyLimit);
     } else if (event.repeat === 'weekly') {
-      current = addWeeks(current, 1);
+      current = addWeeks(baseDate, safetyLimit);
     } else if (event.repeat === 'monthly') {
-      current = addMonths(current, 1);
+      current = addMonths(baseDate, safetyLimit);
     } else if (event.repeat === 'yearly') {
-      current = addYears(current, 1);
+      current = addYears(baseDate, safetyLimit);
     } else {
       break;
     }
@@ -70,7 +78,8 @@ export function expandRecurringEvents(events, rangeStart, rangeEnd) {
     const isExcludedOnBase = isExcluded(eventDateStr, exceptions);
 
     if (!isExcludedOnBase) {
-      const inRange = !isAfter(eventDate, rangeEnd) && !isBefore(eventDate, rangeStart);
+      const lastDate = event.end_date ? dateFromStr(event.end_date) : eventDate;
+      const inRange = !isAfter(eventDate, rangeEnd) && !isBefore(lastDate, rangeStart);
       if (inRange) {
         result.push({ ...event, isRecurringInstance: false });
       } else if (event.repeat === 'none' || !event.repeat) {

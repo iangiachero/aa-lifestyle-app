@@ -422,10 +422,10 @@ export default function CreateModal({
               {/* Submit */}
               <button
                 onClick={handleSubmit}
-                disabled={!isValid}
+                disabled={!isValid || uploadingImage}
                 className="w-full bg-[#C9A962] hover:bg-[#D4B978] disabled:opacity-40 disabled:cursor-not-allowed text-[#000000] font-medium py-4 rounded-xl transition-all text-sm"
               >
-                {isCategory ? 'Create Category' : 'Create Task'}
+                {uploadingImage ? 'Uploading photo...' : isCategory ? 'Create Category' : 'Create Task'}
               </button>
 
               <div className="h-10" />

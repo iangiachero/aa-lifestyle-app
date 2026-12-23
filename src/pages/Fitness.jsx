@@ -2,7 +2,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { Dumbbell, Plus, CreditCard as Edit2, Trash2, Star, Clock, ChevronLeft } from 'lucide-react';
+import { Dumbbell, Plus, Pencil, Trash2, Star, Clock, ChevronLeft } from 'lucide-react';
 import { motion } from 'framer-motion';
 import WorkoutFormModal from '../components/fitness/WorkoutFormModal';
 import WorkoutViewModal from '../components/fitness/WorkoutViewModal';
@@ -57,27 +57,40 @@ export default function Fitness() {
       if (workoutData.exercises.length > 0) {
         const exercises = workoutData.exercises.map((ex, index) => ({ workout_id: workout.id, name: ex.name, sets: ex.sets, reps: ex.reps, rest_seconds: ex.rest_seconds, notes: ex.notes || null, order_index: index }));
         const { error: exercisesError } = await supabase.from('workout_exercises').insert(exercises);
-        if (exercisesError) throw exercisesError;
+        if (exercisesError) {
+          // Don't leave an empty workout behind: the user will save again.
+          await supabase.from('workouts').delete().eq('id', workout.id);
+          throw exercisesError;
+        }
       }
       return workout;
     },
-    onSuccess: () => { queryClient.invalidateQueries(['workouts']); setShowFormModal(false); setSelectedWorkout(null); }
+    // Straight to My Workouts: a copy saved from the Library seemed to vanish.
+    onSuccess: () => { queryClient.invalidateQueries(['workouts']); setShowFormModal(false); setSelectedWorkout(null); setActiveTab('myworkouts'); },
+    onError: () => alert('Could not save the workout. Please check your connection and try again.'),
   });
 
   const updateWorkoutMutation = useMutation({
     mutationFn: async ({ id, workoutData }) => {
       const { error: workoutError } = await supabase.from('workouts').update({ name: workoutData.name, duration: workoutData.duration, difficulty: workoutData.difficulty, muscle_groups: workoutData.muscle_groups, is_favorite: workoutData.is_favorite, updated_at: new Date().toISOString() }).eq('id', id);
       if (workoutError) throw workoutError;
-      const { error: deleteError } = await supabase.from('workout_exercises').delete().eq('workout_id', id);
-      if (deleteError) throw deleteError;
+      // New rows in before the old ones go: the other way round, a failed insert
+      // left the workout with no exercises at all.
+      const { data: previous, error: previousError } = await supabase.from('workout_exercises').select('id').eq('workout_id', id);
+      if (previousError) throw previousError;
       if (workoutData.exercises.length > 0) {
         const exercises = workoutData.exercises.map((ex, index) => ({ workout_id: id, name: ex.name, sets: ex.sets, reps: ex.reps, rest_seconds: ex.rest_seconds, notes: ex.notes || null, order_index: index }));
         const { error: exercisesError } = await supabase.from('workout_exercises').insert(exercises);
         if (exercisesError) throw exercisesError;
       }
+      if (previous.length > 0) {
+        const { error: deleteError } = await supabase.from('workout_exercises').delete().in('id', previous.map((ex) => ex.id));
+        if (deleteError) throw deleteError;
+      }
       return id;
     },
-    onSuccess: () => { queryClient.invalidateQueries(['workouts']); setShowFormModal(false); setSelectedWorkout(null); setEditMode(false); }
+    onSuccess: () => { queryClient.invalidateQueries(['workouts']); setShowFormModal(false); setSelectedWorkout(null); setEditMode(false); },
+    onError: () => alert('Could not save the workout. Please check your connection and try again.'),
   });
 
   const deleteWorkoutMutation = useMutation({
@@ -86,7 +99,8 @@ export default function Fitness() {
       if (error) throw error;
       return workoutId;
     },
-    onSuccess: () => { queryClient.invalidateQueries(['workouts']); setShowViewModal(false); setSelectedWorkout(null); }
+    onSuccess: () => { queryClient.invalidateQueries(['workouts']); setShowViewModal(false); setSelectedWorkout(null); },
+    onError: () => alert('Could not delete the workout. Please check your connection and try again.'),
   });
 
   const toggleFavoriteMutation = useMutation({
@@ -207,7 +221,7 @@ export default function Fitness() {
                           <Star className={`w-4 h-4 ${workout.is_favorite ? 'text-[color:var(--app-gold)] fill-[#C9A962]' : 'text-[color:var(--app-text-3)]'}`} strokeWidth={1.5} />
                         </button>
                         <button onClick={() => handleEditWorkout(workout)} className="p-2 rounded-xl hover:bg-[color:var(--app-bg)] transition-colors">
-                          <Edit2 className="w-4 h-4 text-[color:var(--app-gold)]" strokeWidth={1.5} />
+                          <Pencil className="w-4 h-4 text-[color:var(--app-gold)]" strokeWidth={1.5} />
                         </button>
                         <button onClick={() => { if (window.confirm('Delete this workout?')) handleDeleteWorkout(workout); }} className="p-2 rounded-xl hover:bg-[color:var(--app-bg)] transition-colors">
                           <Trash2 className="w-4 h-4 text-red-400" strokeWidth={1.5} />

@@ -3,6 +3,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { useToday } from '../../hooks/useToday';
 import {
   format,
   parseISO,
@@ -73,6 +74,7 @@ const VIEW_MODE_KEY = 'calendarViewMode';
 export default function CalendarIndex() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  useToday(); // moves the "today" highlight when the day changes
 
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [viewMode, setViewMode] = useState(() => {
@@ -170,14 +172,18 @@ export default function CalendarIndex() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('tasks')
-        .select('id, title, due_date, category, color_tag, status, priority')
+        .select('*')
         .eq('user_id', user.id)
         .not('due_date', 'is', null)
         .order('due_date', { ascending: true });
       if (error) throw error;
-      return data || [];
+      // The app marks a task done with `completed`. The views check `status`,
+      // which nothing ever writes, so done tasks stayed on the calendar.
+      return (data || []).filter((t) => !t.completed);
     },
     enabled: !!user?.id,
+    // Tasks are added and ticked on other screens, under another cache key.
+    refetchOnMount: 'always',
   });
 
   const { data: birthdays = [] } = useQuery({
@@ -229,7 +235,10 @@ export default function CalendarIndex() {
       setSelectedDate(parseISO(newEvent.date));
       resetForm();
     },
-    onError: () => { queryClient.invalidateQueries({ queryKey: ['events', user?.id] }); },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: ['events', user?.id] });
+      alert('Could not save the event. Please check your connection and try again.');
+    },
   });
 
   const updateEventMutation = useMutation({
@@ -245,10 +254,9 @@ export default function CalendarIndex() {
         notes: data.notes,
         repeat: data.repeat,
         recurrence_exceptions: data.recurrence_exceptions,
+        // null, not left out: "Clear end date" was never saved.
+        recurrence_end_date: data.recurrence_end_date || null,
       };
-      if (data.recurrence_end_date) {
-        cleanData.recurrence_end_date = data.recurrence_end_date;
-      }
       const { data: result, error } = await supabase
         .from('events')
         .update(cleanData)
@@ -287,7 +295,10 @@ export default function CalendarIndex() {
       setShowEventModal(false);
       resetForm();
     },
-    onError: () => { queryClient.invalidateQueries({ queryKey: ['events', user?.id] }); },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: ['events', user?.id] });
+      alert('Could not delete the event. Please check your connection and try again.');
+    },
   });
 
   const addExceptionMutation = useMutation({
@@ -312,7 +323,10 @@ export default function CalendarIndex() {
       setShowEventModal(false);
       resetForm();
     },
-    onError: () => { queryClient.invalidateQueries({ queryKey: ['events', user?.id] }); },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: ['events', user?.id] });
+      alert('Could not delete the event. Please check your connection and try again.');
+    },
   });
 
   const createBirthdayMutation = useMutation({
@@ -351,7 +365,8 @@ export default function CalendarIndex() {
 
       return { ...birthday, birthday_event_id: event.id };
     },
-    onSuccess: () => {
+    // Settled, not success: the birthday may be in even if a later step failed.
+    onSettled: () => {
       queryClient.invalidateQueries(['birthdays']);
       queryClient.invalidateQueries({ queryKey: ['events', user?.id] });
     },
@@ -439,7 +454,7 @@ export default function CalendarIndex() {
     setEventData({
       title: baseEvent.title,
       date: event.isRecurringInstance ? event.date : baseEvent.date,
-      end_date: baseEvent.end_date || '',
+      end_date: (event.isRecurringInstance ? event.end_date : baseEvent.end_date) || '',
       start_time: normalizeTime(baseEvent.start_time),
       end_time: normalizeTime(baseEvent.end_time),
       category: baseEvent.category,
@@ -465,10 +480,14 @@ export default function CalendarIndex() {
         if (baseEvent) {
           const currentExceptions = baseEvent.recurrence_exceptions || [];
           if (!currentExceptions.includes(originalDate)) {
-            await supabase
+            const { error } = await supabase
               .from('events')
               .update({ recurrence_exceptions: [...currentExceptions, originalDate] })
               .eq('id', baseEventId);
+            if (error) {
+              alert('Could not save the event. Please check your connection and try again.');
+              return;
+            }
           }
         }
         // Create new standalone event for this occurrence
@@ -491,7 +510,9 @@ export default function CalendarIndex() {
 
     const baseRepeat = editingEvent.repeat || 'none';
     if (baseRepeat !== 'none') {
-      const instanceDate = eventData.date;
+      // The occurrence the user tapped, not the date in the form: when editing
+      // the whole series that is the first one, and it got deleted instead.
+      const instanceDate = editingEvent.originalDate || editingEvent.tappedDate || eventData.date;
 
       setShowEventModal(false);
       setRecurrenceDialog({
@@ -506,7 +527,7 @@ export default function CalendarIndex() {
       return;
     }
 
-    deleteEventMutation.mutate(editingEvent.id);
+    if (window.confirm(`Delete "${editingEvent.title}"?`)) deleteEventMutation.mutate(editingEvent.id);
   };
 
   const handleRecurrenceDialogConfirm = (choice) => {
@@ -518,7 +539,7 @@ export default function CalendarIndex() {
         openEditModal({ ...event, isRecurringInstance: true, originalDate: event.date });
       } else {
         const baseEvent = events.find(e => e.id === event.baseEventId) || event;
-        openEditModal({ ...baseEvent, isRecurringInstance: false });
+        openEditModal({ ...baseEvent, isRecurringInstance: false, tappedDate: event.date });
       }
     } else if (type === 'delete') {
       if (choice === 'this') {
@@ -757,8 +778,6 @@ export default function CalendarIndex() {
           <div
             className="flex flex-col flex-1 min-h-0 overflow-hidden"
             style={{ touchAction: 'pan-y' }}
-            onTouchStart={(e) => e.stopPropagation()}
-            onTouchEnd={(e) => e.stopPropagation()}
           >
             <WeekView
               weekDates={weekDates}
@@ -776,8 +795,6 @@ export default function CalendarIndex() {
           <div
             className="flex flex-col flex-1 min-h-0 overflow-hidden"
             style={{ touchAction: 'pan-y' }}
-            onTouchStart={(e) => e.stopPropagation()}
-            onTouchEnd={(e) => e.stopPropagation()}
           >
             <DayView
               selectedDate={selectedDate}

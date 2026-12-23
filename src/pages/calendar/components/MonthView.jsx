@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { format, isSameDay, isToday, isSameMonth } from 'date-fns';
 import { motion } from 'framer-motion';
-import { UI, isBirthdayOnDate } from '../constants';
+import { UI, isBirthdayOnDate, isBirthdayTwin } from '../constants';
 
 const DAY_LABELS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
@@ -180,9 +180,9 @@ export default function MonthView({
   const getEventsForDate = useCallback(
     (date) => {
       const dateStr = format(date, 'yyyy-MM-dd');
-      return events.filter((e) => (e.display_date || e.date) === dateStr && e.category !== 'birthday');
+      return events.filter((e) => (e.display_date || e.date) === dateStr && !isBirthdayTwin(e, birthdays));
     },
-    [events]
+    [events, birthdays]
   );
 
   const getTasksForDate = useCallback(

@@ -31,6 +31,14 @@ export const CATEGORIES = [
 
 export const HOLIDAY_COLOR = '#C9A962';
 
+// Adding a birthday also creates an event for it. The grid, week and day views
+// draw the birthday itself, so they skip that twin — but not an event the user
+// filed under Birthday (a party, a dinner), which has no birthday behind it.
+export function isBirthdayTwin(event, birthdays) {
+  return event.category === 'birthday' && birthdays.some((b) =>
+    b.birthday_event_id === (event.baseEventId || event.id) || event.title === `${b.name}'s Birthday`);
+}
+
 export const TIME_SLOTS = (() => {
   const slots = [];
   for (let hour = 0; hour <= 23; hour++) {

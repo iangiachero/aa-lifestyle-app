@@ -4,8 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useModal } from '../context/ModalContext';
+import { useToday } from '../hooks/useToday';
 import { format, parseISO, isToday, isTomorrow, isPast, isThisWeek, isFuture } from 'date-fns';
-import { Plus, Circle, CheckCircle2, ChevronDown, ChevronLeft, Trash2, CreditCard as Edit2, X, Briefcase, Home, ShoppingBag, Bell, Sparkles } from 'lucide-react';
+import { Plus, Circle, CheckCircle2, ChevronDown, ChevronLeft, Trash2, Pencil as Edit2, X, Briefcase, Home, ShoppingBag, Bell, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import DatePicker from '../components/ui/DatePicker';
 import CustomSelect from '../components/ui/CustomSelect';
@@ -21,7 +22,7 @@ export default function Tasks() {
   const [showAddTask, setShowAddTask] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
 
-  const isModalOpen = showAddTask || !!editingTask;
+  const isModalOpen = showAddTask;
   useEffect(() => {
     if (isModalOpen) {
       openModal();
@@ -33,6 +34,7 @@ export default function Tasks() {
   const [showBlockLibrary, setShowBlockLibrary] = useState(true);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const queryClient = useQueryClient();
+  useToday(); // re-sorts the sections below when the day changes
 
   const [taskData, setTaskData] = useState({
     title: '',
@@ -75,6 +77,9 @@ export default function Tasks() {
     return a.due_date.localeCompare(b.due_date);
   });
 
+  // A task whose date had passed matched none of the sections and simply disappeared.
+  const isTaskOverdue = (t) => !t.completed && t.due_date && isPast(parseISO(t.due_date)) && !isToday(parseISO(t.due_date));
+  const overdueTasks = allTasks.filter(isTaskOverdue);
   const todayTasks = allTasks.filter(t => !t.completed && t.due_date && isToday(parseISO(t.due_date)));
   const upcomingTasks = allTasks.filter(t => !t.completed && t.due_date && isFuture(parseISO(t.due_date)) && !isToday(parseISO(t.due_date)));
   const noDueDateTasks = allTasks.filter(t => !t.completed && !t.due_date);
@@ -100,10 +105,15 @@ export default function Tasks() {
     if (!taskData.title.trim()) return;
     setLoading(true);
     try {
-      if (editingTask) {
-        await supabase.from('tasks').update({ title: taskData.title, category: taskData.category, priority: taskData.priority, due_date: taskData.due_date || null, color_tag: taskData.color_tag }).eq('id', editingTask.id).eq('user_id', user.id);
-      } else {
-        await supabase.from('tasks').insert({ user_id: user.id, title: taskData.title, category: taskData.category, priority: taskData.priority, due_date: taskData.due_date || null, color_tag: taskData.color_tag, completed: false });
+      const fields = { title: taskData.title, category: taskData.category, priority: taskData.priority, due_date: taskData.due_date || null, color_tag: taskData.color_tag };
+      const { error } = editingTask
+        ? await supabase.from('tasks').update(fields).eq('id', editingTask.id).eq('user_id', user.id)
+        : await supabase.from('tasks').insert({ ...fields, user_id: user.id, completed: false });
+      // supabase-js returns errors instead of throwing them: unchecked, the sheet
+      // closed as if it had worked and what the user had typed was lost.
+      if (error) {
+        alert('Could not save the task. Please check your connection and try again.');
+        return;
       }
       queryClient.invalidateQueries({ queryKey: ['tasks', user?.id] });
       setShowAddTask(false);
@@ -119,14 +129,14 @@ export default function Tasks() {
     const parsed = parseISO(date);
     if (isToday(parsed)) return 'Today';
     if (isTomorrow(parsed)) return 'Tomorrow';
-    if (isPast(parsed)) return 'Overdue';
+    if (isPast(parsed)) return `Overdue · ${format(parsed, 'MMM d')}`;
     if (isThisWeek(parsed)) return format(parsed, 'EEEE');
     return format(parsed, 'MMM d');
   };
 
   const TaskItem = ({ task }) => {
     const dueDateLabel = getDueDateLabel(task.due_date);
-    const isOverdue = task.due_date && isPast(parseISO(task.due_date)) && !task.completed;
+    const isOverdue = isTaskOverdue(task);
     const categoryColor = categoryColors[task.category] || '#C9A962';
     const dotColor = task.color_tag || '#C9A962';
     return (
@@ -157,13 +167,13 @@ export default function Tasks() {
                 className="p-2 rounded-lg transition-all text-[color:var(--app-text-2)] hover:text-[color:var(--app-gold)] hover:bg-[rgba(201,169,98,0.1)]">
                 <Edit2 className="w-4 h-4" strokeWidth={1.5} />
               </button>
-              <button onClick={() => deleteTask(task.id)} className="p-2 text-red-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-all">
+              <button onClick={() => window.confirm(`Delete "${task.title}"?`) && deleteTask(task.id)} className="p-2 text-red-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-all">
                 <Trash2 className="w-4 h-4" strokeWidth={1.5} />
               </button>
             </div>
           )}
           {task.completed && (
-            <button onClick={() => deleteTask(task.id)} className="p-2 text-red-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-all">
+            <button onClick={() => window.confirm(`Delete "${task.title}"?`) && deleteTask(task.id)} className="p-2 text-red-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-all">
               <Trash2 className="w-4 h-4" strokeWidth={1.5} />
             </button>
           )}
@@ -214,6 +224,13 @@ export default function Tasks() {
           </button>
         )}
 
+        {overdueTasks.length > 0 && (
+          <div>
+            <h3 className="text-sm text-red-400 uppercase tracking-wider mb-3 px-1">Overdue</h3>
+            <div className="space-y-2"><AnimatePresence>{overdueTasks.map(task => <TaskItem key={task.id} task={task} />)}</AnimatePresence></div>
+          </div>
+        )}
+
         {todayTasks.length > 0 && (
           <div>
             <h3 className="text-sm text-[color:var(--app-text-2)] uppercase tracking-wider mb-3 px-1">Today</h3>
@@ -235,7 +252,7 @@ export default function Tasks() {
           </div>
         )}
 
-        {todayTasks.length === 0 && upcomingTasks.length === 0 && noDueDateTasks.length === 0 && (
+        {overdueTasks.length === 0 && todayTasks.length === 0 && upcomingTasks.length === 0 && noDueDateTasks.length === 0 && (
           <div className="p-12 text-center">
             <CheckCircle2 className="w-12 h-12 text-[color:var(--app-gold)]/20 mx-auto mb-3" strokeWidth={1.5} />
             <div className="text-sm text-[color:var(--app-text-2)] mb-2">No active tasks</div>
@@ -263,8 +280,8 @@ export default function Tasks() {
 
       {showAddTask && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-end" onClick={() => setShowAddTask(false)}>
-          <div className="w-full bg-[color:var(--app-bg)] rounded-t-3xl border-t-2 border-[rgba(201,169,98,0.3)] overflow-y-auto scrollbar-hide"
-            style={{ maxHeight: '88dvh' }}
+          {/* relative: without it the X was placed on the screen's corner, not the sheet's */}
+          <div className="relative w-full max-h-[88dvh] bg-[color:var(--app-bg)] rounded-t-3xl border-t-2 border-[rgba(201,169,98,0.3)] overflow-y-auto scrollbar-hide"
             onClick={(e) => e.stopPropagation()}>
             <div className="p-6">
               <button onClick={() => setShowAddTask(false)} className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full hover:bg-[color:var(--app-bg)]">
@@ -276,6 +293,11 @@ export default function Tasks() {
                   <label className="text-xs text-[color:var(--app-text-2)] uppercase mb-2 block">Task Name</label>
                   <input type="text" placeholder="What needs to be done?" value={taskData.title}
                     onChange={(e) => setTaskData({ ...taskData, title: e.target.value })}
+                    // A new task only needs a name; when editing, the user may be after another field.
+                    autoFocus={!editingTask}
+                    enterKeyHint="done"
+                    autoCapitalize="sentences"
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !loading) handleSaveTask(); }}
                     className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none" />
                 </div>
                 <div className="grid grid-cols-2 gap-3">

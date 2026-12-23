@@ -86,10 +86,16 @@ function LeftDrawer({ open, onClose, onQuickAdd, birthdays, onAddBirthday, onDel
   const handleAddBirthday = async () => {
     if (!bdForm.name.trim() || !bdForm.birth_date) return;
     setBdSaving(true);
-    await onAddBirthday(bdForm);
-    setBdForm({ name: '', birth_date: '' });
-    setShowBdForm(false);
-    setBdSaving(false);
+    try {
+      await onAddBirthday(bdForm);
+      setBdForm({ name: '', birth_date: '' });
+      setShowBdForm(false);
+    } catch {
+      alert('Could not save the birthday. Please check your connection and try again.');
+    } finally {
+      // Not only on success: a failed save left the button on "Saving..." for good.
+      setBdSaving(false);
+    }
   };
 
   const handleQuickAdd = (type) => {
@@ -367,7 +373,7 @@ function LeftDrawer({ open, onClose, onQuickAdd, birthdays, onAddBirthday, onDel
                           </div>
                         </div>
                         <button
-                          onClick={() => onDeleteBirthday(b.id)}
+                          onClick={() => window.confirm(`Delete ${b.name}'s birthday?`) && onDeleteBirthday(b.id)}
                           className="w-7 h-7 flex items-center justify-center rounded-full transition-colors active:scale-90 flex-shrink-0"
                           style={{ backgroundColor: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.18)' }}
                         >

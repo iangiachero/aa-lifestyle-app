@@ -1,6 +1,6 @@
 ﻿import React, { useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, CreditCard as Edit2, Copy, Trash2, Play, Star, Clock, Dumbbell } from 'lucide-react';
+import { X, Pencil, Copy, Trash2, Star, Clock, Dumbbell } from 'lucide-react';
 import { useModal } from '../../context/ModalContext';
 
 export default function WorkoutViewModal({
@@ -170,18 +170,12 @@ export default function WorkoutViewModal({
               </div>
             ) : (
               <div className="space-y-3">
-                <button
-                  className="w-full px-6 py-3 bg-[#C9A962] text-[#000000] rounded-xl hover:bg-[#D4B574] transition-colors flex items-center justify-center gap-2"
-                >
-                  <Play className="w-4 h-4" strokeWidth={2} />
-                  Start Workout
-                </button>
                 <div className="grid grid-cols-3 gap-3">
                   <button
                     onClick={() => onEdit(workout)}
                     className="px-4 py-3 bg-[color:var(--app-bg)] text-[color:var(--app-gold)] rounded-xl border border-[rgba(201,169,98,0.3)] hover:bg-[color:var(--app-bg)] transition-colors flex items-center justify-center gap-2"
                   >
-                    <Edit2 className="w-4 h-4" strokeWidth={1.5} />
+                    <Pencil className="w-4 h-4" strokeWidth={1.5} />
                     <span className="text-sm">Edit</span>
                   </button>
                   <button

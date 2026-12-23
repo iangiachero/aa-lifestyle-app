@@ -96,8 +96,6 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
           .eq('id', editingRoutine.id);
         if (updateErr) throw updateErr;
         routineId = editingRoutine.id;
-
-        await supabase.from('lifestyle_steps').delete().eq('routine_id', routineId);
       } else {
         const { data: routine, error: insertErr } = await supabase
           .from('lifestyle_routines')
@@ -118,6 +116,13 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
         }));
         const { error: stepsErr } = await supabase.from('lifestyle_steps').insert(stepRows);
         if (stepsErr) throw stepsErr;
+      }
+
+      // The old steps go last, so a failed save can't leave the routine without any.
+      const oldStepIds = isEditing ? (editingRoutine.steps || []).map(s => s.id) : [];
+      if (oldStepIds.length > 0) {
+        const { error: oldErr } = await supabase.from('lifestyle_steps').delete().in('id', oldStepIds);
+        if (oldErr) throw oldErr;
       }
 
       const { data: freshRoutine, error: fetchErr } = await supabase
@@ -218,6 +223,7 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
                   <Timer className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[color:var(--app-text-3)]" strokeWidth={1.5} />
                   <input
                     type="number"
+                    inputMode="numeric"
                     min="1"
                     max="999"
                     placeholder="e.g., 15"
@@ -295,6 +301,15 @@ export default function AddRoutineModal({ visible, onClose, onSaved, moduleId, e
                                   placeholder="Step title..."
                                   value={step.title}
                                   onChange={(e) => updateStep(step.id, e.target.value)}
+                                  // A new step is ready to type in, and Enter opens the next
+                                  // one, like the item list in Home Organization.
+                                  autoFocus={!step.title}
+                                  enterKeyHint="done"
+                                  onKeyDown={(e) => {
+                                    if (e.key !== 'Enter') return;
+                                    e.preventDefault();
+                                    if (step.title.trim()) addStep(); else setExpandedStep(null);
+                                  }}
                                   className="w-full bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.25)] rounded-lg px-3 py-2.5 text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none text-sm"
                                   onClick={(e) => e.stopPropagation()}
                                 />

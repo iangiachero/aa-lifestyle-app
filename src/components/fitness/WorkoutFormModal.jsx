@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Plus, Trash2, Star, ChevronDown, ChevronUp } from 'lucide-react';
 import CustomSelect from '../ui/CustomSelect';
@@ -35,21 +35,26 @@ export default function WorkoutFormModal({
   });
 
   const [expandedExercise, setExpandedExercise] = useState(null);
+  const openedWith = useRef('');
 
   useEffect(() => {
-    if (initialData) {
-      setFormData({
-        name: initialData.name || '',
-        duration: initialData.duration || 45,
-        difficulty: initialData.difficulty || 'Intermediate',
-        muscle_groups: initialData.muscle_groups || [],
-        is_favorite: initialData.is_favorite || false,
-        exercises: initialData.exercises || []
-      });
-    } else {
-      setFormData({ name: '', duration: 45, difficulty: 'Intermediate', muscle_groups: [], is_favorite: false, exercises: [] });
-    }
+    const start = {
+      name: initialData?.name || '',
+      duration: initialData?.duration || 45,
+      difficulty: initialData?.difficulty || 'Intermediate',
+      muscle_groups: initialData?.muscle_groups || [],
+      is_favorite: initialData?.is_favorite || false,
+      exercises: initialData?.exercises || []
+    };
+    setFormData(start);
+    openedWith.current = JSON.stringify(start);
   }, [initialData, isOpen]);
+
+  // A tap outside the sheet used to throw away a whole list of exercises.
+  const handleClose = () => {
+    const changed = JSON.stringify(formData) !== openedWith.current;
+    if (!changed || window.confirm('Discard your changes to this workout?')) onClose();
+  };
 
   const handleAddExercise = () => {
     setFormData({ ...formData, exercises: [...formData.exercises, { name: '', sets: 3, reps: '10', rest_seconds: 60, notes: '' }] });
@@ -85,7 +90,8 @@ export default function WorkoutFormModal({
     onSave({
       ...formData,
       duration: toInt(formData.duration),
-      exercises: formData.exercises.map(ex => ({ ...ex, sets: toInt(ex.sets), rest_seconds: toInt(ex.rest_seconds) })),
+      // The database refuses 0 sets, and an emptied field counts as 0.
+      exercises: formData.exercises.map(ex => ({ ...ex, sets: Math.max(1, toInt(ex.sets)), rest_seconds: Math.max(0, toInt(ex.rest_seconds)) })),
     });
   };
 
@@ -95,7 +101,7 @@ export default function WorkoutFormModal({
     <AnimatePresence>
       <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          className="absolute inset-0 bg-black/80" onClick={onClose} />
+          className="absolute inset-0 bg-black/80" onClick={handleClose} />
 
         <motion.div initial={{ y: '100%', opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: '100%', opacity: 0 }}
           transition={{ type: 'spring', damping: 30, stiffness: 300 }}
@@ -103,8 +109,8 @@ export default function WorkoutFormModal({
           style={{ height: '90dvh' }}>
 
           <div className="flex items-center justify-between p-6 border-b border-[rgba(201,169,98,0.3)]">
-            <h2 className="text-xl text-[color:var(--app-text)] font-light">{initialData ? 'Edit Workout' : 'Create Workout'}</h2>
-            <button onClick={onClose} className="w-10 h-10 rounded-full bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] flex items-center justify-center hover:bg-[color:var(--app-bg)] transition-colors">
+            <h2 className="text-xl text-[color:var(--app-text)] font-light">{initialData?.id ? 'Edit Workout' : 'Create Workout'}</h2>
+            <button onClick={handleClose} className="w-10 h-10 rounded-full bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] flex items-center justify-center hover:bg-[color:var(--app-bg)] transition-colors">
               <X className="w-5 h-5 text-[color:var(--app-gold)]" strokeWidth={1.5} />
             </button>
           </div>
@@ -230,7 +236,7 @@ export default function WorkoutFormModal({
               </div>
             </div>
             <div className="flex gap-3 pt-4" style={{ paddingBottom: 'calc(2rem + env(safe-area-inset-bottom, 0px))' }}>
-              <button onClick={onClose} disabled={isLoading}
+              <button onClick={handleClose} disabled={isLoading}
                 className="flex-1 px-6 py-3 bg-[color:var(--app-bg)] text-[color:var(--app-gold)] rounded-xl border border-[rgba(201,169,98,0.3)] hover:bg-[color:var(--app-bg)] transition-colors disabled:opacity-50">
                 Cancel
               </button>

@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Calendar, Repeat, CreditCard as Edit2, Trash2, X } from 'lucide-react';
+import { Calendar, Repeat, Pencil as Edit2, Trash2, X } from 'lucide-react';
 import { isToday, parseISO, startOfDay, endOfDay } from 'date-fns';
 import { expandRecurringEvents, expandMultiDayEvents } from '../../utils/recurrence';
 import { supabase } from '../../lib/supabase';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../context/AuthContext';
+import { useToday } from '../../hooks/useToday';
 import CustomSelect from '../ui/CustomSelect';
 import ColorPicker from '../ui/ColorPicker';
 import TimePicker from '../ui/TimePicker';
@@ -56,6 +57,7 @@ export default function TodaySchedule({ events }) {
   const [loading, setLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [recurrenceDialog, setRecurrenceDialog] = useState(null);
+  const todayKey = useToday();
 
   const todayEvents = useMemo(() => {
     if (!events || events.length === 0) return [];
@@ -81,7 +83,7 @@ export default function TodaySchedule({ events }) {
         if (!b.start_time) return -1;
         return a.start_time.localeCompare(b.start_time);
       });
-  }, [events]);
+  }, [events, todayKey]);
 
   const isRecurring = (event) => {
     if (event.isRecurringInstance) return true;
@@ -280,10 +282,14 @@ export default function TodaySchedule({ events }) {
   return (
     <>
       <div className="max-h-[350px] overflow-y-auto scrollbar-hide space-y-2 pr-0.5">
-        {todayEvents.map((event) => (
+        {todayEvents.map((event) => {
+          // Birthdays are stored as 00:00-23:59; read literally they showed
+          // "12:00 AM ... Until 11:59 PM".
+          const allDay = !event.start_time || (event.start_time.startsWith('00:00') && event.end_time?.startsWith('23:59'));
+          return (
           <div key={event.id} className="flex items-start gap-2.5">
             <div className="text-[10px] text-[color:var(--app-gold)] font-light w-12 pt-0.5 flex-shrink-0">
-              {formatTime(event.start_time) || 'All day'}
+              {allDay ? 'All day' : formatTime(event.start_time)}
             </div>
             <div className="flex-1 min-w-0 bg-[color:var(--app-bg)] rounded-xl px-2.5 py-2 border-l-2 overflow-hidden" style={{ borderLeftColor: event.color || '#C9A962' }}>
               <div className="flex items-center gap-1.5">
@@ -305,14 +311,15 @@ export default function TodaySchedule({ events }) {
                   <Trash2 className="w-3 h-3" strokeWidth={1.5} />
                 </button>
               </div>
-              {event.end_time && (
+              {!allDay && event.end_time && (
                 <div className="text-[11px] text-[color:var(--app-text-2)] mt-0.5" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 300, letterSpacing: '0.02em' }}>
                   Until {formatTime(event.end_time)}
                 </div>
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Recurrence dialog */}
@@ -325,7 +332,9 @@ export default function TodaySchedule({ events }) {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 className="fixed inset-0 bg-black/60 z-[100]"
-                onClick={() => setRecurrenceDialog(null)}
+                // React events bubble through portals: unstopped, this tap also
+                // reaches the Home card behind and opens the Calendar.
+                onClick={(e) => { e.stopPropagation(); setRecurrenceDialog(null); }}
               />
               <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -391,7 +400,7 @@ export default function TodaySchedule({ events }) {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 className="fixed inset-0 bg-black/60 z-[100]"
-                onClick={() => setDeleteTarget(null)}
+                onClick={(e) => { e.stopPropagation(); setDeleteTarget(null); }}
               />
               <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -443,7 +452,7 @@ export default function TodaySchedule({ events }) {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 className="fixed inset-0 bg-black/60 z-[100]"
-                onClick={() => setEditingEvent(null)}
+                onClick={(e) => { e.stopPropagation(); setEditingEvent(null); }}
               />
               <motion.div
                 initial={{ y: '100%' }}
@@ -485,7 +494,8 @@ export default function TodaySchedule({ events }) {
                     value={eventData.title || ''}
                     onChange={(e) => setEventData({ ...eventData, title: e.target.value })}
                     className="w-full px-4 py-3 bg-[color:var(--app-bg)] border border-[rgba(201,169,98,0.3)] rounded-xl text-[color:var(--app-text)] placeholder-[color:var(--app-text-3)] focus:border-[#C9A962] focus:outline-none font-light"
-                    autoFocus
+                    enterKeyHint="done"
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !loading) handleSaveEvent(); }}
                   />
                 </div>
 

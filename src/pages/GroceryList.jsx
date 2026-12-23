@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+﻿import React, { useEffect, useRef, useState } from 'react';
 import Notification from '../components/Notification';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -11,6 +11,7 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import CustomSelect from '../components/ui/CustomSelect';
 import QuickAddTile from '../components/ui/QuickAddTile';
+import { useModal } from '../context/ModalContext';
 
 const GROCERY_BLOCKS = [
   { id: 'produce',   label: 'Produce',        icon: Apple,        color: 'var(--app-gold-light)', image: 'https://yxuiwdhbtphanuzusxks.supabase.co/storage/v1/object/public/grocery-icon/ChatGPT%20Image%20grocery%20produce.png' },
@@ -34,9 +35,17 @@ export default function GroceryList() {
   const queryClient = useQueryClient();
 
   const [showDialog, setShowDialog] = useState(false);
+  // Hides the bottom nav, which is otherwise drawn over the sheet.
+  const { openModal, closeModal } = useModal();
+  useEffect(() => {
+    if (!showDialog) return undefined;
+    openModal();
+    return closeModal;
+  }, [showDialog, openModal, closeModal]);
   const [collapsedCategories, setCollapsedCategories] = useState({});
   const [notification, setNotification] = useState(null);
   const [newItem, setNewItem] = useState(EMPTY_FORM);
+  const nameRef = useRef(null);
 
   const showNotification = (message) => {
     setNotification(message);
@@ -77,9 +86,11 @@ export default function GroceryList() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['groceryItems'] });
-      setShowDialog(false);
-      setNewItem(EMPTY_FORM);
       showNotification('Item added');
+    },
+    onError: (_error, item) => {
+      setNewItem((now) => (now.name ? now : item));
+      alert('Could not add the item. Please check your connection and try again.');
     },
   });
 
@@ -94,7 +105,12 @@ export default function GroceryList() {
       if (error) throw error;
       return data;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['groceryItems'] }),
+    // Ticked at once: waiting for the server made each tap feel late in the shop.
+    onMutate: async ({ id, is_completed }) => {
+      await queryClient.cancelQueries({ queryKey: ['groceryItems'] });
+      queryClient.setQueryData(['groceryItems'], (items) => items?.map((i) => (i.id === id ? { ...i, is_completed } : i)));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['groceryItems'] }),
   });
 
   const deleteMutation = useMutation({
@@ -133,6 +149,9 @@ export default function GroceryList() {
   const addItem = () => {
     if (!newItem.name.trim()) return;
     createItemMutation.mutate(newItem);
+    // The sheet stays open on the same category, ready for the next item.
+    setNewItem({ ...EMPTY_FORM, category: newItem.category });
+    nameRef.current?.focus();
   };
 
   const toggleCategory = (id) => {
@@ -276,7 +295,9 @@ export default function GroceryList() {
             <div className="px-6 py-6 pb-32 space-y-4">
               <div>
                 <label className="text-xs text-[color:var(--app-gold-light)]/70 font-light uppercase tracking-wider mb-2 block">Item Name</label>
-                <Input placeholder="e.g., Organic Spinach"
+                <Input ref={nameRef} placeholder="e.g., Organic Spinach"
+                  enterKeyHint="done"
+                  onKeyDown={e => { if (e.key === 'Enter') addItem(); }}
                   value={newItem.name}
                   onChange={e => setNewItem({ ...newItem, name: e.target.value })}
                   className="border-[#e2ba8b]/20 focus:border-[#e2ba8b] rounded-xl bg-[color:var(--app-input-bg)] text-[color:var(--app-text)]" />
@@ -307,9 +328,9 @@ export default function GroceryList() {
               </div>
 
               <button onClick={addItem}
-                disabled={!newItem.name.trim() || createItemMutation.isPending}
+                disabled={!newItem.name.trim()}
                 className="w-full px-6 py-4 rounded-xl bg-gradient-to-br from-[#e2ba8b] to-[#C9A962] text-white font-light shadow-lg hover:shadow-xl transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">
-                {createItemMutation.isPending ? 'Adding...' : 'Add to List'}
+                Add to List
               </button>
             </div>
           </div>

@@ -134,6 +134,10 @@ export default function HomeOrganization() {
       return data;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['organizationTasks'] }),
+    // 23505: titles are unique inside a section.
+    onError: (e) => window.alert(e?.code === '23505'
+      ? 'This item is already in the section.'
+      : 'Could not add the item. Please check your connection and try again.'),
   });
 
   const updateTaskMutation = useMutation({
@@ -203,7 +207,8 @@ export default function HomeOrganization() {
       if (error) throw error;
 
       // The category id doubles as the tasks' section slug.
-      const rows = (items || []).filter(Boolean).map(title => ({
+      // Without repeats: titles are unique per section, and one repeat refused them all.
+      const rows = [...new Set((items || []).filter(Boolean))].map(title => ({
         user_id: user.id, title, color_tag, section: category.id, sub_tasks: [], is_curated: false,
       }));
       if (rows.length) {
@@ -212,9 +217,12 @@ export default function HomeOrganization() {
       }
       return category;
     },
-    onSuccess: (category) => {
+    // Settled, not success: the category exists even if adding its items failed.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['homeOrgCategories'] });
       queryClient.invalidateQueries({ queryKey: ['organizationTasks'] });
+    },
+    onSuccess: (category) => {
       // Switch to "Mine" too: closing the new category from the curated tab
       // would otherwise leave it out of sight and read as nothing happening.
       setActiveTab('Mine');
@@ -270,10 +278,14 @@ export default function HomeOrganization() {
       queryClient.invalidateQueries({ queryKey: ['homeOrgCategories'] });
       queryClient.invalidateQueries({ queryKey: ['organizationTasks'] });
     },
+    onError: () => window.alert('Could not delete the category. Please check your connection and try again.'),
   });
 
   const handleCreate = ({ icon, title, section, sub_tasks, color_tag }) => {
-    createTaskMutation.mutate({ icon, title, section, sub_tasks, color_tag, is_curated: false });
+    createTaskMutation.mutate({ icon, title, section, sub_tasks, color_tag, is_curated: false }, {
+      // Open the section it went into: from the page nothing seemed to happen.
+      onSuccess: () => setViewingCategoryId(section),
+    });
   };
 
   const handleToggleComplete = (task) => {
@@ -287,7 +299,7 @@ export default function HomeOrganization() {
   };
 
   const handleDelete = (task) => {
-    deleteTaskMutation.mutate(task.id);
+    if (window.confirm(`Delete "${task.title}"?`)) deleteTaskMutation.mutate(task.id);
   };
 
   const tasksBySection = useMemo(() => {
@@ -466,15 +478,14 @@ export default function HomeOrganization() {
         onRenameCategory={(id, name) => updateCategoryMutation.mutate({ id, updates: { name } })}
         onChangeCategoryImage={(id, image_url) => updateCategoryMutation.mutate({ id, updates: { image_url } })}
         onDeleteCategory={(id) => deleteCategoryMutation.mutate(id)}
-        onCreateTask={({ title, color_tag, section }) => {
-          createTaskMutation.mutate({
-            title,
-            section,
-            sub_tasks: [],
-            color_tag,
-            is_curated: false,
-          });
-        }}
+        // The promise lets the sheet keep the text if saving fails.
+        onCreateTask={({ title, color_tag, section }) => createTaskMutation.mutateAsync({
+          title,
+          section,
+          sub_tasks: [],
+          color_tag,
+          is_curated: false,
+        })}
       />
     </div>
   );

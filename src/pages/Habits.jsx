@@ -3,18 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, Plus, Flame, Check, Trash2, X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
-import { format } from 'date-fns';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useModal } from '../context/ModalContext';
+import { useToday } from '../hooks/useToday';
 
 const ICONS = ['✦', '☀', '🏃', '💧', '📚', '🧘', '🍎', '💪', '✍', '🎯', '🛌', '🧹', '🎵', '🌿', '❤'];
 const COLORS = ['#C9A962', '#E89B6C', '#6CB8E8', '#6CE8A0', '#E86C6C', '#C86CE8', '#E8C46C', '#6CE8D4'];
 
-const today = format(new Date(), 'yyyy-MM-dd');
-
 export default function Habits() {
   const navigate = useNavigate();
+  const today = useToday();
   const { user } = useAuth();
   const { openModal, closeModal } = useModal();
   const queryClient = useQueryClient();

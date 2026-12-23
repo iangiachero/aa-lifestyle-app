@@ -6,7 +6,7 @@ import { UI, CATEGORIES } from '../constants';
 import CustomSelect from '../../../components/ui/CustomSelect';
 import ColorPicker from '../../../components/ui/ColorPicker';
 import TimePicker from '../../../components/ui/TimePicker';
-import { withStartTime } from '../../../utils/eventTime';
+import { withStartDate, withStartTime } from '../../../utils/eventTime';
 import { useModal } from '../../../context/ModalContext';
 
 export default function EventModal({
@@ -111,7 +111,17 @@ export default function EventModal({
                     border: `1px solid ${UI.border}`,
                     color: UI.text,
                   }}
-                  autoFocus
+                  // When editing, the user may be after another field: don't cover the form.
+                  autoFocus={!editingEvent}
+                  enterKeyHint="done"
+                  autoCapitalize="sentences"
+                  onFocus={(e) => {
+                    // Quick Add fills in "Meeting" etc.: selected once, so typing replaces it.
+                    if (editingEvent || e.target.dataset.selected) return;
+                    e.target.dataset.selected = '1';
+                    e.target.setSelectionRange(0, e.target.value.length);
+                  }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && eventData.title.trim() && !isSaving) onSave(); }}
                 />
               </div>
 
@@ -130,15 +140,7 @@ export default function EventModal({
                   <input
                     type="date"
                     value={eventData.date}
-                    onChange={(e) => {
-                      const newDate = e.target.value;
-                      const endDate = eventData.end_date || eventData.date;
-                      onChange({
-                        ...eventData,
-                        date: newDate,
-                        end_date: endDate < newDate ? newDate : endDate,
-                      });
-                    }}
+                    onChange={(e) => onChange(withStartDate(eventData, e.target.value))}
                     className="w-full px-4 py-3 focus:outline-none font-light bg-transparent"
                     style={{
                       color: UI.text,
