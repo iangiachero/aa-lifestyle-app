@@ -1,10 +1,20 @@
 ﻿import React, { useState, useRef, useEffect } from 'react';
 import { Clock } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useRevealWhenOpen } from '../../hooks/useRevealWhenOpen';
 
 export default function TimePicker({ value, onChange, placeholder = 'Select time' }) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
+  const hourListRef = useRef(null);
+  useRevealWhenOpen(isOpen, containerRef);
+
+  // Open on the chosen hour instead of 12 AM.
+  useEffect(() => {
+    const list = hourListRef.current;
+    const chosen = list?.querySelector('[data-chosen]');
+    if (isOpen && chosen) list.scrollTop = chosen.offsetTop - list.offsetTop - (list.clientHeight - chosen.offsetHeight) / 2;
+  }, [isOpen]);
 
   const ui = {
     gold: 'var(--app-gold)',
@@ -68,6 +78,7 @@ export default function TimePicker({ value, onChange, placeholder = 'Select time
 
   const handleMinuteSelect = (minute) => {
     onChange(`${selectedHour}:${minute}`);
+    setIsOpen(false);
   };
 
   return (
@@ -98,6 +109,7 @@ export default function TimePicker({ value, onChange, placeholder = 'Select time
             style={{
               backgroundColor: ui.panel,
               border: `1px solid ${ui.border}`,
+              scrollMargin: '12px',
             }}
           >
             <div className="p-4">
@@ -106,12 +118,13 @@ export default function TimePicker({ value, onChange, placeholder = 'Select time
                   <div className="text-xs font-light mb-2 text-center" style={{ color: ui.muted }}>
                     Hour
                   </div>
-                  <div className="max-h-48 overflow-y-auto scrollbar-hide">
+                  <div ref={hourListRef} className="max-h-48 overflow-y-auto scrollbar-hide">
                     {hours.map((hour) => {
                       const isSelected = hour === selectedHour;
                       return (
                         <button
                           key={hour}
+                          data-chosen={isSelected || undefined}
                           type="button"
                           onClick={() => handleHourSelect(hour)}
                           className="w-full py-2 px-3 text-sm font-light rounded-lg transition-all mb-1"

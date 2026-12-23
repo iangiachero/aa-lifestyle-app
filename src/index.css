@@ -22,16 +22,31 @@ body.keyboard-open .fixed.inset-0 {
   bottom: var(--kb-height);
 }
 /* Panels pinned directly to the bottom edge, minus the app's own nav bar.
-   Their max-h is in dvh too, so cap it to the space left above the keyboard —
-   otherwise a tall sheet lifts its own top off the screen. */
+   Their max-h is in dvh too, so cap it to the space left between the status bar
+   and the keyboard — otherwise a tall sheet lifts its own top off the screen. */
 body.keyboard-open .fixed.bottom-0:not([data-app-nav]) {
   bottom: var(--kb-height);
-  max-height: calc(100dvh - var(--kb-height) - 0.5rem) !important;
+  max-height: calc(100dvh - var(--kb-height) - env(safe-area-inset-top, 0px) - 0.5rem) !important;
+}
+/* ...and the same limit for the ones that scroll in an inner box, which carries
+   its own vh cap and would otherwise run on behind the keyboard. */
+body.keyboard-open .fixed.bottom-0:not([data-app-nav]) > .overflow-y-auto {
+  max-height: inherit !important;
 }
 /* A lifted panel must stay inside the shortened overlay: its max-h is written
-   in dvh, which iOS does not shrink when the keyboard appears. */
+   in dvh, which iOS does not shrink when the keyboard appears. !important,
+   because some sheets set it inline, and those went off the top of the screen
+   together with the field being typed in. */
 body.keyboard-open .fixed.inset-0 > * {
-  max-height: 100%;
+  max-height: 100% !important;
+}
+/* The sheet itself stops below the status bar, and always scrolls: some have no
+   scroller of their own, so what didn't fit could not be reached at all.
+   (.absolute is the backdrop some overlays keep next to their sheet.) */
+body.keyboard-open .fixed.inset-0.items-end > *:not(.absolute) {
+  max-height: calc(100% - env(safe-area-inset-top, 0px) - 0.5rem) !important;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 /* Scrollers still get a little breathing room under the focused field, but no
    longer the whole keyboard height — the sheet is already clear of it. */
@@ -165,11 +180,10 @@ body.keyboard-open .fixed.overflow-y-auto {
     -webkit-touch-callout: none;
   }
 
-  /* Safe area padding for Capacitor status bar, for pages that scroll the
-     document (login, onboarding). Body only: on <html> too it was applied
-     twice. Not in app-mode, whose fixed shell pads itself (Layout.jsx);
-     there it only made the document taller than the screen, i.e. scrollable
-     by the keyboard. */
+  /* Safe area padding for Capacitor status bar, for anything shown outside the
+     app shell. Body only: on <html> too it was applied twice. Not in app-mode,
+     whose fixed shell pads itself (Layout.jsx); there it only made the document
+     taller than the screen, i.e. scrollable by the keyboard. */
   body.capacitor-ios:not(.app-mode) {
     padding-top: env(safe-area-inset-top, 0px);
   }

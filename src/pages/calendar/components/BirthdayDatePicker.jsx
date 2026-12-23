@@ -203,6 +203,11 @@ export default function BirthdayDatePicker({ show, value, onChange, onClose }) {
     if (show) setSel(parseInitial());
   }, [show, value]);
 
+  // The keyboard left up by the name field covered the wheels and "Confirm".
+  useEffect(() => {
+    if (show) document.activeElement?.blur?.();
+  }, [show]);
+
   const years = Array.from({ length: 101 }, (_, i) => String(currentYear - i));
   const days = Array.from(
     { length: daysInMonth(sel.monthIdx + 1, sel.year) },

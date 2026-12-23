@@ -58,7 +58,7 @@ export default function Login() {
 
   return (
     <div
-      className="min-h-screen flex flex-col items-center justify-center px-6 py-12"
+      className="flex-1 flex flex-col items-center justify-center px-6 py-12"
       style={{ background: 'var(--app-bg)', fontFamily: "'Inter', sans-serif" }}
     >
       <style>{`.login-input::placeholder { color: rgba(138,126,114,0.6); }`}</style>
@@ -86,17 +86,17 @@ export default function Login() {
             {mode === 'register' && (
               <div>
                 <label className="text-xs font-medium uppercase tracking-widest mb-1.5 block" style={{ color: 'rgba(138,126,114,0.8)' }}>Full Name</label>
-                <input type="text" value={fullName} onChange={e => setFullName(e.target.value)} required placeholder="Your name" className={`${inputBase} login-input`} style={inputStyle} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
+                <input type="text" name="name" autoComplete="name" autoCapitalize="words" value={fullName} onChange={e => setFullName(e.target.value)} required placeholder="Your name" className={`${inputBase} login-input`} style={inputStyle} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
               </div>
             )}
             <div>
               <label className="text-xs font-medium uppercase tracking-widest mb-1.5 block" style={{ color: 'rgba(138,126,114,0.8)' }}>Email</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="your@email.com" className={`${inputBase} login-input`} style={inputStyle} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
+              <input type="email" name="email" autoComplete={mode === 'login' ? 'username' : 'email'} autoCapitalize="none" autoCorrect="off" value={email} onChange={e => setEmail(e.target.value)} required placeholder="your@email.com" className={`${inputBase} login-input`} style={inputStyle} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
             </div>
             <div>
               <label className="text-xs font-medium uppercase tracking-widest mb-1.5 block" style={{ color: 'rgba(138,126,114,0.8)' }}>Password</label>
               <div className="relative">
-                <input type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} required placeholder="••••••••" className={`${inputBase} login-input`} style={{ ...inputStyle, paddingRight: '48px' }} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
+                <input type={showPassword ? 'text' : 'password'} name="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} autoCapitalize="none" autoCorrect="off" value={password} onChange={e => setPassword(e.target.value)} required placeholder="••••••••" className={`${inputBase} login-input`} style={{ ...inputStyle, paddingRight: '48px' }} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
                 <button type="button" onClick={() => setShowPassword(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 transition-opacity hover:opacity-70" style={{ color: 'rgba(138,126,114,0.7)' }}>
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
@@ -106,7 +106,7 @@ export default function Login() {
               <div>
                 <label className="text-xs font-medium uppercase tracking-widest mb-1.5 block" style={{ color: 'rgba(138,126,114,0.8)' }}>Confirm Password</label>
                 <div className="relative">
-                  <input type={showConfirm ? 'text' : 'password'} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required placeholder="••••••••" className={`${inputBase} login-input`} style={{ ...inputStyle, paddingRight: '48px' }} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
+                  <input type={showConfirm ? 'text' : 'password'} name="confirm-password" autoComplete="new-password" autoCapitalize="none" autoCorrect="off" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required placeholder="••••••••" className={`${inputBase} login-input`} style={{ ...inputStyle, paddingRight: '48px' }} onFocus={inputFocusHandler} onBlur={inputBlurHandler} />
                   <button type="button" onClick={() => setShowConfirm(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 transition-opacity hover:opacity-70" style={{ color: 'rgba(138,126,114,0.7)' }}>
                     {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>

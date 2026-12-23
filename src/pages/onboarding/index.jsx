@@ -15,7 +15,9 @@ const DEFAULT_DATA = {
   gender: undefined,
   is_student: undefined,
   schedule_type: 'standard',
-  timezone: 'America/Chicago',
+  // The phone's own: reminders are sent at 9am local, and most people never
+  // touched the "Central (CT)" that used to be filled in here.
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago',
 };
 
 export default function Onboarding() {

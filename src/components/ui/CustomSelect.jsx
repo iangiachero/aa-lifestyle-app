@@ -2,6 +2,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useRevealWhenOpen } from '../../hooks/useRevealWhenOpen';
 
 export default function CustomSelect({
   value,
@@ -13,6 +14,15 @@ export default function CustomSelect({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
+  const listRef = useRef(null);
+  useRevealWhenOpen(isOpen, containerRef);
+
+  // Open a long list on the current choice instead of on its first entry.
+  useEffect(() => {
+    const list = listRef.current;
+    const chosen = list?.querySelector('[data-chosen]');
+    if (isOpen && chosen) list.scrollTop = chosen.offsetTop - (list.clientHeight - chosen.offsetHeight) / 2;
+  }, [isOpen]);
   
   const ui = {
     gold: 'var(--app-gold)',
@@ -67,6 +77,7 @@ export default function CustomSelect({
       <AnimatePresence>
         {isOpen && (
           <motion.div
+            ref={listRef}
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
@@ -77,6 +88,7 @@ export default function CustomSelect({
               border: `1px solid ${ui.border}`,
               maxHeight: '220px',
               overflowY: 'auto',
+              scrollMargin: '12px',
             }}
           >
             {options.map((opt) => {
@@ -84,6 +96,7 @@ export default function CustomSelect({
               return (
                 <button
                   key={opt.value}
+                  data-chosen={isSelected || undefined}
                   type="button"
                   onClick={() => { onChange(opt.value); setIsOpen(false); }}
                   className="w-full px-4 py-3 text-left text-sm font-light transition-colors"

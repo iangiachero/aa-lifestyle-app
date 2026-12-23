@@ -1,20 +1,26 @@
-﻿import React from 'react';
+﻿import React, { useEffect, useRef } from 'react';
 
 // Was a raw #C9A962 and a black-to-brown-to-black gradient — neither followed
 // the theme variables the rest of the app uses, so onboarding looked visibly
 // off next to every other screen (flat solid --app-bg) and silently ignored
 // the Light/Dark choice made in Step4 since nothing here read the theme.
 export function OnboardingShell({ children, step, totalSteps, footer }) {
+  // Every step mounts its own shell inside the same scrolling <main>: without
+  // this, the next step opened as far down as the previous one was left.
+  const rootRef = useRef(null);
+  useEffect(() => { rootRef.current?.closest('main')?.scrollTo(0, 0); }, []);
+
   return (
     <div
+      ref={rootRef}
       style={{
-        minHeight: '100dvh',
+        // Fills the app shell, whose <main> is what scrolls: a scroller of its
+        // own here kept the sticky footer from ever sticking.
+        flex: '1 0 auto',
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--app-bg)',
         fontFamily: "'Inter', sans-serif",
-        overflowY: 'auto',
-        WebkitOverflowScrolling: 'touch',
       }}
     >
       <div

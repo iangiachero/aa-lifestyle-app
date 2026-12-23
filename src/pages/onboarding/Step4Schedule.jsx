@@ -25,6 +25,12 @@ const TIMEZONES = [
   { value: 'UTC', label: 'UTC' },
 ];
 
+// The list is short, the phone can be anywhere: add the current zone if missing.
+export function timezoneOptions(current) {
+  if (!current || TIMEZONES.some((tz) => tz.value === current)) return TIMEZONES;
+  return [{ value: current, label: current.replace(/_/g, ' ') }, ...TIMEZONES];
+}
+
 export default function Step4Schedule({ onSubmit, onBack, data, onChange, loading }) {
   const { schedule_type, timezone } = data;
   const canContinue = schedule_type && timezone;
@@ -118,7 +124,7 @@ export default function Step4Schedule({ onSubmit, onBack, data, onChange, loadin
         <CustomSelect
           value={timezone || 'America/Chicago'}
           onChange={(val) => onChange({ timezone: val })}
-          options={TIMEZONES}
+          options={timezoneOptions(timezone)}
           placeholder="Select timezone"
         />
 

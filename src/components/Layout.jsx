@@ -10,6 +10,37 @@ import { usePWAInstallBanner } from '../hooks/usePWAInstallBanner';
 import { Keyboard } from '@capacitor/keyboard';
 import { isNativeApp } from '../lib/platform';
 
+const TEXT_FIELD = 'input, textarea, [contenteditable="true"]';
+
+// Last tap inside a text field, measured from the field's own top edge.
+let lastFieldTap = null;
+
+// Bring the field being typed in into the middle of the space left above the
+// keyboard, by moving its own scroll container only. scrollIntoView also
+// scrolls the document when the container can't move far enough (a field at
+// the top of a sheet), and on iOS that drags any sticky header in a fixed
+// sheet down over the form. The app shell is fixed, so the document itself
+// never has to move.
+function revealFocusedField() {
+  const el = document.activeElement;
+  if (!el?.matches?.(TEXT_FIELD)) return;
+  let box = el.parentElement;
+  while (box && box !== document.body) {
+    const oy = getComputedStyle(box).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break;
+    box = box.parentElement;
+  }
+  if (!box || box === document.body) return;
+  const b = box.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  let target = r.top + r.height / 2;
+  // The note editor is taller than the space above the keyboard, so centering
+  // it pushed its first lines off the top. What matters there is the caret:
+  // it sits on the tapped line, or on the first one if focus came from code.
+  if (r.height > b.height * 0.8) target = r.top + (lastFieldTap?.el === el ? lastFieldTap.y : 0);
+  box.scrollBy({ top: target - (b.top + b.height / 2), behavior: 'smooth' });
+}
+
 export default function Layout({ children, currentPageName }) {
   const { userProfile } = useAuth();
   const { isAnyModalOpen } = useModal();
@@ -62,6 +93,14 @@ export default function Layout({ children, currentPageName }) {
   // pinned to the top so the caret stays aligned with its field.
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
+    const onFieldTap = (e) => {
+      const el = e.target.closest?.(TEXT_FIELD);
+      lastFieldTap = el ? { el, y: e.clientY - el.getBoundingClientRect().top } : null;
+    };
+    document.addEventListener('pointerdown', onFieldTap, true);
+    return () => document.removeEventListener('pointerdown', onFieldTap, true);
+  }, []);
+  useEffect(() => {
     // In the native app Capacitor's Keyboard plugin owns resizing, and the
     // visualViewport measurement below doesn't see the keyboard reliably: the
     // Create Workout sheet stayed behind it, and the re-measure on every tap
@@ -73,32 +112,24 @@ export default function Layout({ children, currentPageName }) {
         document.documentElement.style.setProperty('--kb-height', `${open ? kb : 0}px`);
         document.body.classList.toggle('keyboard-open', open);
         setKeyboardOpen(open);
+        // iOS scrolls the page to reveal the focused field; undo it, since
+        // nothing in the fixed app shell needs the page moved.
         if (open && window.scrollY !== 0) window.scrollTo(0, 0);
+        // The room above the keyboard has only now changed. A fixed delay after
+        // focus was a guess: whenever the keyboard came up later than that, the
+        // field was centered in the old, taller space and ended up covered.
+        if (open) requestAnimationFrame(revealFocusedField);
       };
-      // Center the field inside its own scroll container only. scrollIntoView
-      // also scrolls the document when the container can't move far enough
-      // (a field at the top of a sheet), and on iOS that drags any sticky
-      // header in a fixed sheet down over the form. The app shell is fixed,
-      // so the document itself should never be scrolled.
-      const centerInScroller = (el) => {
-        let box = el.parentElement;
-        while (box && box !== document.body) {
-          const oy = getComputedStyle(box).overflowY;
-          if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break;
-          box = box.parentElement;
-        }
-        if (!box || box === document.body) return;
-        const b = box.getBoundingClientRect();
-        const r = el.getBoundingClientRect();
-        box.scrollBy({ top: (r.top + r.height / 2) - (b.top + b.height / 2), behavior: 'smooth' });
+      const settle = () => {
+        revealFocusedField();
+        if (window.scrollY !== 0) window.scrollTo(0, 0);
       };
       const onNativeFocusIn = (e) => {
-        const el = e.target;
-        if (!el || !el.matches?.('input, textarea, [contenteditable="true"]')) return;
-        setTimeout(() => {
-          try { centerInScroller(el); } catch {}
-          if (window.scrollY !== 0) window.scrollTo(0, 0);
-        }, 320);
+        if (!e.target?.matches?.(TEXT_FIELD)) return;
+        // Going from one field to the next leaves the keyboard up and fires no
+        // keyboard event, so the move is handled here.
+        if (document.body.classList.contains('keyboard-open')) requestAnimationFrame(revealFocusedField);
+        setTimeout(settle, 320);
       };
       document.addEventListener('focusin', onNativeFocusIn);
 
@@ -108,11 +139,7 @@ export default function Layout({ children, currentPageName }) {
       const keep = (h) => (disposed ? h.remove() : handles.push(h));
       Keyboard.addListener('keyboardWillShow', (info) => setNativeKeyboard(info?.keyboardHeight ?? 0)).then(keep).catch(() => {});
       Keyboard.addListener('keyboardWillHide', () => setNativeKeyboard(0)).then(keep).catch(() => {});
-      // iOS scrolls the page to reveal the focused field once the keyboard is
-      // up; undo it, since nothing in the fixed app shell needs the page moved.
-      Keyboard.addListener('keyboardDidShow', () => {
-        if (window.scrollY !== 0) window.scrollTo(0, 0);
-      }).then(keep).catch(() => {});
+      Keyboard.addListener('keyboardDidShow', settle).then(keep).catch(() => {});
       Keyboard.addListener('keyboardDidHide', () => {
         if (window.scrollY !== 0) window.scrollTo(0, 0);
       }).then(keep).catch(() => {});
@@ -129,6 +156,7 @@ export default function Layout({ children, currentPageName }) {
     const vv = window.visualViewport;
     if (!vv) return;
     let raf = 0;
+    let shownHeight = 0;
     const update = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
@@ -138,19 +166,20 @@ export default function Layout({ children, currentPageName }) {
         document.body.classList.toggle('keyboard-open', open);
         setKeyboardOpen(open);
         if (open && window.scrollY !== 0) window.scrollTo(0, 0);
+        if (open && kb !== shownHeight) revealFocusedField();
+        shownHeight = open ? kb : 0;
       });
     };
     vv.addEventListener('resize', update);
     vv.addEventListener('scroll', update);
     update();
 
-    // After the keyboard settles, bring the focused field into view inside its
-    // own scroll container (block:'center' keeps it clear of the keyboard).
+    // Going from one field to the next leaves the keyboard up and fires no
+    // resize, so the move is handled here.
     const onFocusIn = (e) => {
-      const el = e.target;
-      if (!el || !el.matches?.('input, textarea, [contenteditable="true"]')) return;
+      if (!e.target?.matches?.(TEXT_FIELD)) return;
       setTimeout(() => {
-        try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch {}
+        if (document.body.classList.contains('keyboard-open')) revealFocusedField();
       }, 320);
     };
     document.addEventListener('focusin', onFocusIn);
@@ -162,8 +191,9 @@ export default function Layout({ children, currentPageName }) {
     const onFocusOut = () => {
       setTimeout(() => {
         const active = document.activeElement;
-        const stillTyping = active && active.matches?.('input, textarea, [contenteditable="true"]');
+        const stillTyping = active && active.matches?.(TEXT_FIELD);
         if (!stillTyping) {
+          shownHeight = 0;
           document.documentElement.style.setProperty('--kb-height', '0px');
           document.body.classList.remove('keyboard-open');
           setKeyboardOpen(false);
@@ -271,34 +301,25 @@ export default function Layout({ children, currentPageName }) {
   ];
 
   React.useEffect(() => {
-    if (isOnboarding || isLogin || isSplash) {
-      document.body.classList.add('onboarding-page');
-      document.body.classList.add('scroll-mode');
-      document.body.classList.remove('app-mode');
-    } else {
-      document.body.classList.remove('onboarding-page');
-      document.body.classList.remove('scroll-mode');
-      document.body.classList.add('app-mode');
-    }
-    return () => {
-      document.body.classList.remove('onboarding-page');
-      document.body.classList.remove('scroll-mode');
-      document.body.classList.remove('app-mode');
-    };
-  }, [isOnboarding, isLogin, isSplash]);
+    document.body.classList.add('app-mode');
+    return () => document.body.classList.remove('app-mode');
+  }, []);
 
   const isAuthPage = isOnboarding || isLogin || isSplash;
 
   const mainPaddingTop = !isAuthPage && showBanner && !isStandalone
     ? 'calc(44px + env(safe-area-inset-top, 0px))'
-    : isStandalone && !isAuthPage
+    : isStandalone
       ? 'env(safe-area-inset-top, 0px)'
       : undefined;
 
   return (
+    // Login and onboarding share this fixed shell too. They used to scroll the
+    // document instead, which the keyboard code above keeps pinned at the top,
+    // so the password fields stayed behind the keyboard.
     <div
       data-app-shell
-      className={isAuthPage ? "min-h-screen flex flex-col overflow-x-hidden" : "fixed inset-0 overflow-hidden"}
+      className="fixed inset-0 overflow-hidden"
       style={{
         background: 'var(--app-bg)',
         color: 'var(--app-text)',
@@ -400,18 +421,20 @@ export default function Layout({ children, currentPageName }) {
       {!isAuthPage && !isStandalone && <PWAInstallBanner />}
 
       <main
-        ref={!isAuthPage ? mainRef : undefined}
-        className={isAuthPage ? `flex-1 ${showNav ? 'pb-24' : ''}` : (currentPageName === 'CalendarPage' ? 'h-full overflow-hidden relative' : 'h-full overflow-y-auto scrollbar-hide relative')}
-        style={isAuthPage ? {} : {
+        ref={mainRef}
+        className={currentPageName === 'CalendarPage' ? 'h-full overflow-hidden relative' : 'h-full overflow-y-auto scrollbar-hide relative'}
+        style={{
           zIndex: 2,
           paddingTop: mainPaddingTop,
+          // Whatever is scrolled into view stops above the nav, not behind it.
+          scrollPaddingBottom: showNav ? 'calc(7rem + env(safe-area-inset-bottom, 0px))' : undefined,
           overscrollBehavior: 'none',
           overscrollBehaviorY: 'none',
           WebkitOverflowScrolling: 'touch',
         }}
       >
         <div
-          className={!isAuthPage ? (currentPageName === 'CalendarPage' ? 'h-full' : '') : ''}
+          className={isAuthPage ? 'min-h-full grid grid-cols-1' : (currentPageName === 'CalendarPage' ? 'h-full' : '')}
           style={!isAuthPage && currentPageName !== 'CalendarPage' ? { paddingBottom: 'calc(9rem + env(safe-area-inset-bottom, 0px))' } : undefined}
         >
           {children}

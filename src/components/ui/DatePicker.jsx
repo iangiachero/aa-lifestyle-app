@@ -2,12 +2,14 @@
 import { format, addMonths, subMonths, startOfMonth, endOfMonth, startOfWeek, endOfWeek, addDays, isSameMonth, isSameDay, isToday } from 'date-fns';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useRevealWhenOpen } from '../../hooks/useRevealWhenOpen';
 
 export default function DatePicker({ value, onChange, placeholder = 'Select date', onOpenChange }) {
   const [isOpen, setIsOpen] = useState(false);
   const parseLocalDate = (str) => { const [y, m, d] = str.split('-'); return new Date(+y, +m - 1, +d); };
   const [currentMonth, setCurrentMonth] = useState(value ? parseLocalDate(value) : new Date());
   const containerRef = useRef(null);
+  useRevealWhenOpen(isOpen, containerRef);
 
   const handleOpenChange = (open) => {
     setIsOpen(open);
@@ -73,7 +75,7 @@ export default function DatePicker({ value, onChange, placeholder = 'Select date
             transition={{ duration: 0.15 }}
             className="absolute top-full left-0 right-0 mt-2 rounded-xl shadow-xl z-[200] overflow-hidden"
             onMouseDown={(e) => e.stopPropagation()}
-            style={{ backgroundColor: ui.panel, border: `1px solid ${ui.border}` }}
+            style={{ backgroundColor: ui.panel, border: `1px solid ${ui.border}`, scrollMargin: '12px' }}
           >
             <div className="p-4">
               <div className="flex items-center justify-between mb-4">

@@ -247,7 +247,9 @@ retry; only "row exists, field is null" means the user genuinely lacks it.
 - `update()` reports success when it matches zero rows. When a write must land,
   use `upsert` and read the value back — both PIN screens do this.
 - iOS keyboard handling is centralised in `index.css` via `--kb-height` and
-  `body.keyboard-open`. Don't add per-screen workarounds.
+  `body.keyboard-open`, plus `revealFocusedField` in `Layout.jsx`, which scrolls
+  the field being typed in above the keyboard. Don't add per-screen workarounds.
+  Lists that open under a button (select, date, time) use `useRevealWhenOpen`.
 - **Never `await` a Capacitor plugin object.** `registerPlugin()` returns a
   Proxy that answers every property access with a method, `then` included, so
   the runtime mistakes it for a thenable and dispatches a native call to a
