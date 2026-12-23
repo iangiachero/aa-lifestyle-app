@@ -1,13 +1,15 @@
 ﻿import React, { useState, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { Camera, ChevronRight, ChevronLeft, LogOut, X, User, Check, Sparkles, Calendar, Heart, GraduationCap, Briefcase, Sun, Clock, Moon, Download, RefreshCw, Trash2, Bell } from 'lucide-react';
+import { Camera, ChevronRight, ChevronLeft, LogOut, X, User, Check, Sparkles, Calendar, Heart, GraduationCap, Briefcase, Sun, Clock, Moon, Download, RefreshCw, Trash2, Bell, CalendarDays } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { resetAndReseedLifestyle } from '../lib/seedLifestyleRoutines';
 import { useTheme } from '../hooks/useTheme';
 import DeleteAccountModal from './profile/DeleteAccountModal';
 import { isNativeApp } from '../lib/platform';
+import CustomSelect from '../components/ui/CustomSelect';
+import { timezoneOptions } from './onboarding/Step4Schedule';
 
 const FOCUS_LABELS = {
   organize: { label: 'Organize', Icon: Sparkles },
@@ -58,7 +60,10 @@ export default function Profile() {
         is_student: userProfile.is_student ?? false,
       });
     }
-  }, [userProfile]);
+    // By account, not on every refresh: a new photo reloads the profile, and
+    // that undid whatever was typed here and not saved yet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userProfile?.user_id]);
 
   const handleFieldChange = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -66,9 +71,13 @@ export default function Profile() {
 
   const handleSave = async () => {
     if (!user || uploading) return;
-    setSaving(true);
     const previousGender = userProfile?.gender || '';
     const newGender = formData.gender || '';
+    const genderChanged = newGender && newGender.toLowerCase() !== previousGender.toLowerCase();
+    if (genderChanged && previousGender && !window.confirm(
+      'Changing gender replaces everything in Lifestyle with the routines for that gender, including the ones you added. Continue?'
+    )) return;
+    setSaving(true);
     try {
       const { error } = await supabase
         .from('users')
@@ -81,8 +90,10 @@ export default function Profile() {
           is_student: formData.is_student,
         })
         .eq('user_id', user.id);
-      if (!error) {
-        if (newGender && newGender.toLowerCase() !== previousGender.toLowerCase()) {
+      if (error) {
+        window.alert('Could not save your profile. Please check your connection and try again.');
+      } else {
+        if (genderChanged) {
           await resetAndReseedLifestyle(user.id, newGender);
         }
         await refreshUserProfile();
@@ -97,6 +108,7 @@ export default function Profile() {
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = ''; // or picking the same photo again does nothing
     if (!file) return;
     if (file.size > 5242880) { setUploadError('File size must be less than 5MB'); return; }
     if (!['image/jpeg', 'image/png', 'image/jpg', 'image/webp'].includes(file.type)) {
@@ -110,12 +122,6 @@ export default function Profile() {
       const timestamp = Date.now();
       const fileExt = file.name.split('.').pop();
       const fileName = `${user.id}/avatar_${timestamp}.${fileExt}`;
-
-      if (userProfile?.pfp_url) {
-        const urlWithoutQuery = userProfile.pfp_url.split('?')[0];
-        const oldPath = urlWithoutQuery.split('/public_user_pfp/')[1];
-        if (oldPath) await supabase.storage.from('public_user_pfp').remove([oldPath]);
-      }
 
       setUploadProgress(30);
 
@@ -133,6 +139,10 @@ export default function Profile() {
       const { error: updateError } = await supabase.from('users').update({ pfp_url: cachedUrl }).eq('user_id', user.id);
       if (updateError) { setUploadError('Could not save profile picture.'); return; }
 
+      // The old photo goes last: a failed upload used to leave the user with none.
+      const oldPath = userProfile?.pfp_url?.split('?')[0].split('/public_user_pfp/')[1];
+      if (oldPath) await supabase.storage.from('public_user_pfp').remove([oldPath]);
+
       setUploadProgress(100);
       await refreshUserProfile();
       queryClient.invalidateQueries(['userProfile']);
@@ -144,12 +154,14 @@ export default function Profile() {
 
   const handleRemovePicture = async () => {
     if (!userProfile?.pfp_url || uploading) return;
+    if (!window.confirm('Remove your profile picture?')) return;
+    setUploadError('');
     setUploading(true);
     try {
-      const urlWithoutQuery = userProfile.pfp_url.split('?')[0];
-      const oldPath = urlWithoutQuery.split('/public_user_pfp/')[1];
+      const { error } = await supabase.from('users').update({ pfp_url: null }).eq('user_id', user.id);
+      if (error) { setUploadError('Could not remove the picture. Please try again.'); return; }
+      const oldPath = userProfile.pfp_url.split('?')[0].split('/public_user_pfp/')[1];
       if (oldPath) await supabase.storage.from('public_user_pfp').remove([oldPath]);
-      await supabase.from('users').update({ pfp_url: null }).eq('user_id', user.id);
       await refreshUserProfile();
       queryClient.invalidateQueries(['userProfile']);
     } finally {
@@ -351,6 +363,16 @@ export default function Profile() {
               ))}
             </div>
           </div>
+          <div>
+            {/* It decides when reminders arrive, and could only be set at sign-up. */}
+            <label className={labelClass}>Timezone</label>
+            <CustomSelect
+              value={formData.timezone}
+              onChange={(value) => handleFieldChange('timezone', value)}
+              options={timezoneOptions(formData.timezone)}
+              placeholder="Select timezone"
+            />
+          </div>
         </div>
 
         {/* Save */}
@@ -417,6 +439,16 @@ export default function Profile() {
             </div>
             <ChevronRight className="w-5 h-5 text-[color:var(--app-gold)]" strokeWidth={1.5} />
           </button>
+          {/* Nothing linked to this page, so nobody could choose their holidays. */}
+          <button onClick={() => navigate('/settings')}
+            className="w-full flex items-center justify-between px-5 py-4 transition-opacity hover:opacity-70"
+            style={{ borderBottom: '1px solid rgba(201,169,98,0.15)' }}>
+            <div className="flex items-center gap-2.5">
+              <CalendarDays className="w-4 h-4 text-[color:var(--app-gold)]" strokeWidth={1.5} />
+              <span className="text-base text-[color:var(--app-gold)]" style={{ fontFamily: "'Cormorant Garamond', serif" }}>Calendar Holidays</span>
+            </div>
+            <ChevronRight className="w-5 h-5 text-[color:var(--app-gold)]" strokeWidth={1.5} />
+          </button>
           {!isNativeApp() && (
             <button onClick={() => navigate('/pwa-tutorial')}
               className="w-full flex items-center justify-between px-5 py-4 transition-opacity hover:opacity-70"
@@ -428,7 +460,8 @@ export default function Profile() {
               <ChevronRight className="w-5 h-5 text-[color:var(--app-gold)]" strokeWidth={1.5} />
             </button>
           )}
-          <button
+          {/* The App Store updates the native app; this only reloads the website. */}
+          {!isNativeApp() && <button
             onClick={handleCheckUpdates}
             disabled={updateStatus !== null}
             className="w-full flex items-center justify-between px-5 py-4 transition-opacity hover:opacity-70 disabled:opacity-50"
@@ -449,7 +482,7 @@ export default function Profile() {
             </div>
             {!updateStatus && <ChevronRight className="w-5 h-5 text-[color:var(--app-gold)]" strokeWidth={1.5} />}
             {updateStatus === 'updating' && <Check className="w-4 h-4 text-[color:var(--app-gold)]" strokeWidth={1.5} />}
-          </button>
+          </button>}
           <button onClick={handleSignOut}
             className="w-full flex items-center justify-between px-5 py-4 transition-opacity hover:opacity-70">
             <span className="text-base text-[color:var(--app-gold)]" style={{ fontFamily: "'Cormorant Garamond', serif" }}>Sign out</span>

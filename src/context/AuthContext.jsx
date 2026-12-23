@@ -29,7 +29,11 @@ export function AuthProvider({ children }) {
       return data;
     }
 
-    if (!data && authUser?.email) {
+    // A failed read is not a missing profile. Keep the one we have: clearing it
+    // dropped the user to the free plan until the next successful read.
+    if (error) return null;
+
+    if (authUser?.email) {
       const { data: recovered } = await supabase
         .from('users')
         .insert({

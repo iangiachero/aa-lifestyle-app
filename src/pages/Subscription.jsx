@@ -127,8 +127,20 @@ export default function Subscription() {
     const portalReturn = searchParams.get('portal_return');
 
     if (success === 'true') {
-      setSuccessMsg('Payment successful! Your Pro plan is now active.');
-      refreshUserProfile();
+      setSuccessMsg('Payment successful! Activating your Pro plan...');
+      // The plan changes when Stripe's webhook reaches us, seconds after this
+      // redirect. A single read here came too early and still said Free.
+      (async () => {
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const profile = await refreshUserProfile();
+          if (profile?.plan === 'pro') {
+            setSuccessMsg('Payment successful! Your Pro plan is now active.');
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        setSuccessMsg('Payment received. Your Pro plan will be active in a few minutes.');
+      })();
     } else if (cancelled === 'true') {
       setError('Checkout was not completed. No payment was made.');
     } else if (portalReturn === 'true') {
